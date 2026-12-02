@@ -23,6 +23,7 @@ import uuid
 from pathlib import Path
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 # 让 app 能 import 项目内的 core / openai_agents，也能 import 同目录的 admin
 _APP_DIR = Path(__file__).resolve().parent
@@ -71,6 +72,7 @@ UI: dict[str, dict[str, str]] = {
         "invite_submit": "Unlock",
         "invite_ok": "Unlocked—thank you.",
         "invite_bad": "Invalid or expired code.",
+        "unlocked_badge": "Unlocked · 20/day",
         "limit_free": "You've used today's free quota. It resets at midnight (UTC+8); enter an invite code to continue.",
         "limit_invited": "You've used today's quota. It resets at midnight (UTC+8).",
         "limit_global": "The service has reached today's capacity. Please try again tomorrow.",
@@ -104,6 +106,7 @@ UI: dict[str, dict[str, str]] = {
         "invite_submit": "解锁",
         "invite_ok": "已解锁，感谢支持。",
         "invite_bad": "邀请码无效或已失效。",
+        "unlocked_badge": "已解锁 · 20次/日",
         "limit_free": "今日免费额度已用完，明日 00:00（UTC+8）恢复；有邀请码可继续。",
         "limit_invited": "已用完今日额度，明日 00:00（UTC+8）恢复。",
         "limit_global": "今日服务已满，请明日再试。",
@@ -256,6 +259,22 @@ st.markdown(
         color: #8a94a3; font-size: 0.75rem; line-height: 1.5;
         margin-top: 0.5rem;
     }
+    /* 解锁徽章 */
+    .invite-badge {
+        display: inline-block;
+        margin-top: 0.3rem;
+        padding: 0.12rem 0.55rem;
+        background: #eaf5ea;
+        border: 1px solid #8ec39a;
+        color: #2f6b3a;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        font-weight: 600;
+    }
+    /* 消息流内的紧凑邀请码框 */
+    .inline-invite {
+        margin-top: 0.4rem;
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -311,6 +330,12 @@ with left:
         unsafe_allow_html=True,
     )
     st.caption(t["subtitle"])
+    # 解锁后显示常驻徽章，让用户感知到额度提升
+    if st.session_state.invited:
+        st.markdown(
+            f"<span class='invite-badge'>🔓 {t['unlocked_badge']}</span>",
+            unsafe_allow_html=True,
+        )
 with right:
     st.write("")
     if st.button(t["toggle"], key="lang_toggle", use_container_width=True):
@@ -333,9 +358,22 @@ st.divider()
 # --------------------------------------------------------------------------- #
 # 历史对话流
 # --------------------------------------------------------------------------- #
-def render_message(m: dict, t: dict[str, str]) -> None:
+def render_message(m: dict, t: dict[str, str], idx: int = 0) -> None:
     if m.get("notice"):
         st.info(t[m["notice"]])
+        # 免费额度耗尽时，在提示正下方内嵌紧凑邀请码输入框（视线不用移到右上角）
+        if m["notice"] == "limit_free" and not st.session_state.invited:
+            st.markdown("<div class='inline-invite'></div>", unsafe_allow_html=True)
+            ic1, ic2 = st.columns([3, 1])
+            with ic1:
+                code_inline = st.text_input(
+                    t["invite_placeholder"],
+                    key=f"inline_invite_{idx}",
+                    label_visibility="collapsed",
+                )
+            with ic2:
+                if st.button(t["invite_submit"], key=f"inline_btn_{idx}", use_container_width=True):
+                    handle_invite(code_inline)
         return
     avatar = ASSISTANT_AVATAR if m["role"] == "assistant" else USER_AVATAR
     with st.chat_message(m["role"], avatar=avatar):
@@ -362,8 +400,8 @@ if not st.session_state.messages:
                     st.session_state.queued_prompt = label
                     st.rerun()
 
-for m in st.session_state.messages:
-    render_message(m, t)
+for i, m in enumerate(st.session_state.messages):
+    render_message(m, t, i)
 
 # --------------------------------------------------------------------------- #
 # 输入与配额门禁
@@ -442,6 +480,23 @@ if user_text:
 
 # 恢复（本轮渲染后自动收起，避免长期展开）
 st.session_state.invite_highlight = False
+
+# 新回复自动滚到可视区：让 parent 窗口滚到最底部
+components.html(
+    """
+    <script>
+    setTimeout(function () {
+        try {
+            var parentWin = window.parent;
+            var doc = parentWin.document;
+            parentWin.scrollTo(0, doc.body.scrollHeight);
+        } catch (e) {}
+    }, 120);
+    </script>
+    """,
+    height=0,
+    width=0,
+)
 
 # --------------------------------------------------------------------------- #
 # 页脚
