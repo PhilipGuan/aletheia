@@ -4,8 +4,84 @@
 > 一套"情感感知型谘议系统"：接收一段文字，先识别情绪（**忏悔/自责** 或 **自豪/成就感**），
 > 再以一位**拒绝灌迷汤、逼你直面真相**的权威身份，给出**问责式**或**冷静献策式**的回应。
 
-- 完整需求与决策记录见 [`PRD.md`](./PRD.md)
-- 技术决策、复用范式，以及两项后续交付（编排选型 / 何时用 FastAPI+HTML）见 [`设计.md`](./设计.md)
+> **当前版本：V2（公网版）** — 在 V1 本地可运行的基础上，叠加**每日配额 / 邀请码 / 管理员页 / 公网部署**。
+> 公网地址由 Streamlit Community Cloud 提供（`<subdomain>.streamlit.app`）。
+
+- V1 完整需求与决策记录见 [`PRD.md`](./PRD.md)
+- **V2 增量规格与决策**见 [`PRD_V2.md`](./PRD_V2.md)
+- **V2 部署步骤**见 [`DEPLOY_V2.md`](./DEPLOY_V2.md)
+- **V2 项目复盘**见 [`RETROSPECTIVE_V2.md`](./RETROSPECTIVE_V2.md)
+- 技术决策、复用范式见 [`设计.md`](./设计.md)
+
+---
+
+## 0. V2 速览（公网版增量）
+
+V2 在 V1 功能不变的前提下，解决"从 localhost 走向公网"的三个问题：**成本可控、门槛可控、安全边界清晰**。
+
+| 能力 | 实现 |
+|---|---|
+| **每日配额** | 匿名免费 **3 次/日**；邀请码解锁 **20 次/日**；全局 **200 次/日** 熔断；**次日 00:00（UTC+8）自动恢复** |
+| **邀请码** | 种子码 `Father01/02/03` + 管理员页动态生成（`ALET-XXXX-XXXX`），落 Redis 集合 |
+| **管理员页** | URL 带 `?admin=1` + 口令（`ALETHEIA_ADMIN_PASSWORD`），可生成 / 列出 / 吊销邀请码 |
+| **存储** | Upstash Redis（HTTP REST，免费层），以**日期为 key 前缀**实现每日重置，**无需定时任务** |
+| **降级** | Redis 不可用 → **fail-open**（放行 + 降级日志），由供应商账户额度硬熔断兜底 |
+| **访客识别** | X-Forwarded-For 首跳 → `st.context.ip_address` → 会话 UUID；**只存加盐哈希，不落明文 IP** |
+| **UI 升级** | 双语示例卡、空状态引导、按分支配色（忏悔冷灰蓝 / 自豪暖金）、额度提示内嵌邀请码框、解锁徽章、新回复自动滚到底 |
+| **安全** | 密钥仅走平台 secrets（.gitignore 兜住 `.env`/`secrets.toml`）；服务端不记录用户原文；页脚双语免责声明 + 危机求助资源 |
+
+> V1 的功能契约（进程1 / 代码路由 / 进程2 / 双语 / schema）**全部保留不变**，V2 只做增量。
+
+---
+
+## 0.1 V2 核心实现
+
+### 配额与邀请码（`core/quota.py` + `core/redis_client.py`）
+
+```
+用户提交文本
+    │
+    ▼
+quota.decide(client, visitor_key, day, invited, cfg)
+    │  ├─ 读 Redis：每日每访客计数 alet:q:{vk}:{day}
+    │  └─ 读 Redis：全局计数 alet:g:{day}
+    │
+    ├─ allowed → 跑 V1 管线 → quota.register_use() → INCR 两个计数
+    │   └─ 若 used >= cap：末轮回复后追加额度提示 + 展开邀请码入口
+    └─ blocked → 直接提示（不消耗 LLM）
+```
+
+**"每日自动重置"的关键设计**：key 里带日期 `YYYYMMDD`，次日自然读到新键=0，**无需任何定时任务**。
+计数键 TTL 设 48h，仅用于自动清理过期键。
+
+**fail-open 策略**：Redis 不可用（未配置/网络超时）→ `decide()` 返回 `allowed=True, degraded=True`，放行并打降级日志。
+理由：可用性优先，成本由**供应商账户额度上限**做最外层硬熔断兜底。
+
+**访客身份降级链**（应对 Streamlit Cloud 代理后 `ip_address` 为 None）：
+`X-Forwarded-For 首跳 → st.context.ip_address → 会话 UUID`。IP 只存加盐 SHA256 哈希，不落明文。
+
+### 邀请码系统
+
+| 类型 | 存储 | 说明 |
+|---|---|---|
+| 种子码 | secrets `ALETHEIA_SEED_INVITES` | 始终有效；Redis 故障时的兜底 |
+| 动态码 | Redis 集合 `alet:invites` | 管理员页生成（`ALET-XXXX-XXXX`） |
+
+**管理员页**（`app/admin.py`，`?admin=1` + 口令）：生成 / 列出 / 吊销。
+种子码受保护，只能通过改 `ALETHEIA_SEED_INVITES` 移除。
+
+### 前端交互（`app/streamlit_app.py`）
+
+- **配额门禁**：`decide()` 不通过 → 追加系统提示 + `invite_highlight=True` + rerun
+- **末轮后提醒**：`register_use()` 后若 `used >= cap` → 追加额度提示 + 自动展开邀请码入口
+- **内嵌邀请码框**：免费额度提示正下方渲染紧凑输入框，视线不用移到右上角
+- **解锁徽章**：标题区常驻 `🔓 已解锁 · 20次/日`，让用户感知额度提升
+- **自动滚到底**：`components.html` 注入 JS，每次渲染后 `scrollTo` 到页面底部
+
+### 配置注入（`core/config.py`）
+
+`register_secrets(mapping)` 把 `st.secrets` 注入到核心配置层，**不改写 `os.environ`**。
+读取优先级：注入的 secrets → 环境变量 → 默认值。云端无 `.env`，全靠 secrets 注入。
 
 ---
 
@@ -169,26 +245,31 @@ class CounselingResult(BaseModel):       # 后端返回给前端
 ```
 Week15/AI-Aletheia-Philip/
 ├── core/                   # 框架无关内核（两版共用）
-│   ├── config.py           # .env 查找、LLMSettings、路由阈值（不改写 os.environ）
+│   ├── config.py           # .env 查找、LLMSettings、路由阈值、配额配置、secrets 注入
 │   ├── schema.py           # EmotionResult / Branch / CounselingResult
 │   ├── prompts.py          # 四段 prompt 文案（进程1 + 三种人设）+ 金样例
 │   ├── llm.py              # AsyncOpenAI + OpenAIChatCompletionsModel 工厂
-│   └── pipeline.py         # 纯函数：route() / identity_for()
+│   ├── pipeline.py         # 纯函数：route() / identity_for()
+│   ├── quota.py            # 【V2】访客身份解析 + 每日计数 + 限额判定 + 邀请码
+│   └── redis_client.py     # 【V2】Upstash REST 轻封装（INCR/EXPIRE/SADD/SISMEMBER/...）
 ├── openai_agents/          # 本作业的编排层
 │   ├── agents.py           # SentimentAnalyst / Confessor / Coach / Neutral
 │   └── orchestrator.py     # Runner.run 串联（进程1→路由→进程2）+ 应用层兜底
 ├── app/
-│   └── streamlit_app.py    # 前端：双语开关 + 对话流 + 折叠透明度 + 身份标签
+│   ├── streamlit_app.py    # 前端：双语 + 对话流 + 折叠透明度 + 配额门禁 + 邀请码 + 徽章
+│   └── admin.py            # 【V2】管理员页（?admin=1 + 口令；生成/列出/吊销邀请码）
 ├── scripts/
 │   ├── run_sentiment.py    # 分阶段 CLI：仅跑进程1
 │   └── run_respond.py      # 分阶段 CLI：仅跑进程2
 ├── tests/
-│   └── test_routing.py     # 路由纯函数单测（离线、确定性）
+│   ├── test_routing.py     # 路由纯函数单测（V1，8 项）
+│   └── test_quota.py       # 【V2】配额/邀请码单测（25 项，mock Redis）
 ├── screenshots/            # 演示截图（中/英）
-├── .env.example            # 环境变量模板
-├── requirements.txt
-├── PRD.md / 设计.md / README.md
-└── langgraph/              # 作业2 将新建（共用 core/ 内核）
+├── .env.example            # 环境变量模板（含 V2 全部变量）
+├── requirements.txt        # openai-agents / openai / pydantic / streamlit / requests / pytest
+├── PRD.md / PRD_V2.md / 设计.md / README.md
+├── DEPLOY_V2.md            # 【V2】Streamlit Community Cloud 部署指南
+└── RETROSPECTIVE_V2.md     # 【V2】项目复盘报告
 ```
 
 **"进程"落地形态（混合式）**：`core/` 内两阶段为**独立可单测的模块**；另提供**分阶段 CLI** 演示；
@@ -236,6 +317,11 @@ cp .env.example .env
 | `ALETHEIA_WRITER_MODEL` | 进程2 模型 | `deepseek-chat` |
 | `ALETHEIA_FALLBACK_PROVIDER` | 兜底供应商 | 未配置则不启用 |
 | `ALETHEIA_CONFIDENCE_THRESHOLD` / `ALETHEIA_INTENSITY_THRESHOLD` | 路由闸门 | `0.6` / `0.4` |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | **V2** Upstash Redis（未配则 fail-open） | — |
+| `ALETHEIA_FREE_DAILY` / `ALETHEIA_INVITE_DAILY` / `ALETHEIA_GLOBAL_DAILY_MAX` | **V2** 每日配额 | `3` / `20` / `200` |
+| `ALETHEIA_SEED_INVITES` | **V2** 种子邀请码（逗号分隔） | `Father01,Father02,Father03` |
+| `ALETHEIA_IP_SALT` | **V2** 访客哈希盐 | `aletheia-default-salt` |
+| `ALETHEIA_ADMIN_PASSWORD` | **V2** 管理员页口令 | 未配置则管理页不可用 |
 
 > 🔒 API Key 仅经 `.env` 读取，代码中**不硬编码**，也**不改写 `os.environ`**。
 
@@ -293,17 +379,20 @@ cd Week15/AI-Aletheia-Philip
 python -m pytest tests/ -v
 ```
 
-8 个路由纯函数单测（离线、毫秒级、不调用真实 LLM）：强忏悔 / 强自豪 / 双过阈值-忏悔优先 /
-低置信度 / 低强度 / 并列低阈值 / 自定义阈值 / 身份标签。
+- **V1**（`test_routing.py`，8 项）：强忏悔 / 强自豪 / 双过阈值-忏悔优先 / 低置信度 / 低强度 / 并列低阈值 / 自定义阈值 / 身份标签。
+- **V2**（`test_quota.py`，25 项）：免费 3 次/第 4 次拦截、跨日自动重置、邀请码解锁 20 次、IP 优先与会话降级、Redis 未配置/故障 fail-open、全局熔断、邀请码校验/增删列。
+- 全部**离线、毫秒级、不调用真实 LLM**（用内存 FakeRedis mock）。
 
-**手工验收清单**（细节见 [`PRD.md`](./PRD.md) §14.2）：
-- [ ] 明显忏悔文本（中/英）→ Confessor，含"接纳+批评+引导"
-- [ ] 明显自豪文本（中/英）→ Coach，含"肯定+冷静判断+再接再厉"
-- [ ] 同时含两类 → Confessor（忏悔优先）
-- [ ] 寒暄输入 → neutral，极简且轻推分享
-- [ ] EN/ZH 切换后输出语言正确跟随；折叠区展示情感结果；身份标签随分支变化
-- [ ] 主模型不可用时兜底到 `qwen-plus`；皆不可用时有中性安全文案
-- [ ] 无任何 Key / 本地路径泄露
+**手工验收清单**（细节见 [`PRD_V2.md`](./PRD_V2.md) §13）：
+- [ ] 公网链接可访问；中/英切换正常
+- [ ] 空状态显示示例卡，点击即发送
+- [ ] 连续交互第 3 次后，末轮回复下方出现额度提示 + 内嵌邀请码框
+- [ ] 第 4 次提交被拦截，提示"明日 00:00（UTC+8）恢复"
+- [ ] 输入 `Father01` 解锁后，标题区出现 `🔓 已解锁 · 20次/日` 徽章，可继续交互至 20 次/日
+- [ ] 管理页 `?admin=1` 需口令；可生成新码并在用户侧验证可用
+- [ ] 页脚显示双语免责声明 + 危机求助资源
+- [ ] 日志中**无用户原文**、无明文 IP、无 Key
+- [ ] 供应商控制台额度上限生效（人为调低以验证硬熔断）
 
 ---
 

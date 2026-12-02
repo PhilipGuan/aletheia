@@ -408,7 +408,7 @@ Week15/AI-Aletheia-Philip/
 | V2-G3 | 前端：邀请码入口 / 限额提示 / 示例卡 / 空状态 / 分支配色 / 页脚 | ✅ |
 | V2-G4 | 管理员页（生成/列出/吊销） | ✅ |
 | V2-G5 | 依赖锁定 + 测试（`test_quota.py`） | ✅ |
-| V2-G6 | 部署到 Community Cloud + 手工验收 | ⬜ |
+| V2-G6 | 部署到 Community Cloud + 手工验收 | ✅ |
 | V2-G7 | （长期）作业2：LangGraph 版 | ⬜ |
 
 ---
