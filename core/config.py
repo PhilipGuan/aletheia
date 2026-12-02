@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,13 +28,11 @@ def find_up(filename: str) -> Path | None:
     return None
 
 
-def load_env() -> Path:
-    """.env 逐级向上查找并加载；找不到直接报错。"""
+def load_env() -> Path | None:
+    """.env 逐级向上查找并加载；找不到返回 None（云端靠注入的 secrets 提供配置）。"""
     env_path = find_up(".env")
     if env_path is None:
-        raise ConfigError(
-            "没找到 .env：请在项目目录或仓库根目录放置 .env（可从 .env.example 复制）"
-        )
+        return None
     load_dotenv(env_path, override=False)
     return env_path
 
@@ -43,8 +42,26 @@ def redact(p: str | Path) -> str:
     return str(p).replace(str(Path.home()), "~")
 
 
+# --------------------------------------------------------------------------- #
+# 配置来源：Web 层（Streamlit）启动时把平台 secrets 注入到这里，
+# 从而在**不改写 os.environ** 的前提下让 core/ 也能读到云端密钥。
+# --------------------------------------------------------------------------- #
+_SECRETS: dict[str, str] = {}
+
+
+def register_secrets(mapping: Mapping[str, object] | None) -> None:
+    """注入平台 secrets（如 st.secrets）；优先级高于环境变量。"""
+    if not mapping:
+        return
+    _SECRETS.update({str(k): str(v) for k, v in dict(mapping).items()})
+
+
 def _env(name: str, default: str = "") -> str:
-    return os.environ.get(name, default).strip()
+    """读取顺序：注入的 secrets → 环境变量 → 默认值。"""
+    raw = _SECRETS.get(name)
+    if raw is None:
+        raw = os.environ.get(name, default)
+    return str(raw).strip()
 
 
 # provider -> (key_var, base_var, 默认 base_url, 默认 model)
@@ -147,3 +164,58 @@ class RouteConfig:
             intensity_threshold=_f("ALETHEIA_INTENSITY_THRESHOLD", 0.4),
             family_threshold=_f("ALETHEIA_FAMILY_THRESHOLD", 0.5),
         )
+
+
+# --------------------------------------------------------------------------- #
+# V2：公网版的配额 / 邀请码 / 存储配置（对应 PRD_V2 §5、§10）
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class QuotaConfig:
+    """配额与限流参数。"""
+
+    free_daily: int = 3
+    invite_daily: int = 20
+    global_daily_max: int = 200
+    count_ttl_seconds: int = 172_800  # 48h，仅用于清理过期计数键
+
+    @classmethod
+    def from_env(cls) -> "QuotaConfig":
+        load_env()
+
+        def _i(name: str, default: int) -> int:
+            raw = _env(name)
+            try:
+                return int(raw) if raw else default
+            except ValueError:
+                return default
+
+        return cls(
+            free_daily=_i("ALETHEIA_FREE_DAILY", 3),
+            invite_daily=_i("ALETHEIA_INVITE_DAILY", 20),
+            global_daily_max=_i("ALETHEIA_GLOBAL_DAILY_MAX", 200),
+        )
+
+
+def get_upstash_settings() -> tuple[str, str]:
+    """Upstash Redis REST 的 (url, token)；未配置时返回两个空串。"""
+    load_env()
+    return _env("UPSTASH_REDIS_REST_URL"), _env("UPSTASH_REDIS_REST_TOKEN")
+
+
+def get_seed_invites() -> list[str]:
+    """种子邀请码（逗号分隔）；作为 Redis 不可用时的兜底。"""
+    load_env()
+    raw = _env("ALETHEIA_SEED_INVITES")
+    return [c.strip() for c in raw.split(",") if c.strip()]
+
+
+def get_ip_salt() -> str:
+    """访客标识哈希用盐；避免明文 IP 落库。"""
+    load_env()
+    return _env("ALETHEIA_IP_SALT") or "aletheia-default-salt"
+
+
+def get_admin_password() -> str:
+    """管理员页口令；未配置则管理页不可用。"""
+    load_env()
+    return _env("ALETHEIA_ADMIN_PASSWORD")

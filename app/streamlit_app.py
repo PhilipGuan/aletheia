@@ -1,10 +1,11 @@
-"""Aletheia — Streamlit 前端（用户输入）。
+"""Aletheia — Streamlit 前端（V2 公网版）。
 
-对应 PRD §12：
-- 顶部身份标签 + 右上角 **EN/ZH 蓝色切换按钮**；
-- 单输入框 + **对话流**（前端保留历史，后端仍单轮、无状态）；
-- **折叠区**展示情感识别结果（透明度）；
-- **低饱和度**、克制的配色。
+在 V1 基础上叠加 PRD_V2 的增量：
+- 空状态：双语**示例卡**（点击即发送）+ 引导语；
+- **按分支的轻量人格化配色**（忏悔=冷灰蓝 / 自豪=暖金）；
+- 右上角"语言切换"下方：**不显眼的邀请码入口**；
+- **每日配额门禁**：达上限后先完成最后一轮交互，再提示输入邀请码；
+- 页脚：**双语免责声明 + 危机求助资源**。
 
 启动：
     streamlit run app/streamlit_app.py
@@ -14,15 +15,33 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import json
+import logging
 import sys
+import time
+import uuid
 from pathlib import Path
 
 import streamlit as st
 
-# 让 app 能 import 项目内的 core / openai_agents
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# 让 app 能 import 项目内的 core / openai_agents，也能 import 同目录的 admin
+_APP_DIR = Path(__file__).resolve().parent
+_ROOT = _APP_DIR.parent
+for _p in (str(_APP_DIR), str(_ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+from core import quota  # noqa: E402
+from core.config import (  # noqa: E402
+    QuotaConfig,
+    get_ip_salt,
+    get_seed_invites,
+    register_secrets,
+)
+from core.redis_client import get_redis_client  # noqa: E402
 from openai_agents.orchestrator import run_pipeline  # noqa: E402
+
+logger = logging.getLogger("aletheia")
 
 # --------------------------------------------------------------------------- #
 # UI 文案（仅界面标签；模型输出语言由传入的 lang 决定）
@@ -44,6 +63,22 @@ UI: dict[str, dict[str, str]] = {
         "evidence": "Evidence",
         "rationale": "Why",
         "error": "Something went wrong. Please try again.",
+        # --- V2 ---
+        "examples_title": "Try one of these:",
+        "empty_hint": "Just write it down—no judgment here, only clarity.",
+        "invite_title": "Have an invite code?",
+        "invite_placeholder": "Enter invite code",
+        "invite_submit": "Unlock",
+        "invite_ok": "Unlocked—thank you.",
+        "invite_bad": "Invalid or expired code.",
+        "limit_free": "You've used today's free quota. It resets at midnight (UTC+8); enter an invite code to continue.",
+        "limit_invited": "You've used today's quota. It resets at midnight (UTC+8).",
+        "limit_global": "The service has reached today's capacity. Please try again tomorrow.",
+        "footer": (
+            "Aletheia offers reflective conversation only—not psychological, "
+            "medical, or legal advice. If you are in crisis, please contact your "
+            "local emergency services or a crisis hotline immediately."
+        ),
     },
     "zh": {
         "title": "Aletheia",
@@ -61,13 +96,52 @@ UI: dict[str, dict[str, str]] = {
         "evidence": "原文依据",
         "rationale": "判断理由",
         "error": "出了点问题，请稍后再试。",
+        # --- V2 ---
+        "examples_title": "试试这些：",
+        "empty_hint": "写下来就好——这里不评判对错，只帮你看清它。",
+        "invite_title": "有邀请码？",
+        "invite_placeholder": "输入邀请码",
+        "invite_submit": "解锁",
+        "invite_ok": "已解锁，感谢支持。",
+        "invite_bad": "邀请码无效或已失效。",
+        "limit_free": "今日免费额度已用完，明日 00:00（UTC+8）恢复；有邀请码可继续。",
+        "limit_invited": "已用完今日额度，明日 00:00（UTC+8）恢复。",
+        "limit_global": "今日服务已满，请明日再试。",
+        "footer": (
+            "Aletheia 提供的是反思性对话，不构成心理、医疗或法律建议。"
+            "如你正处于危机中，请立即联系当地紧急服务或心理援助热线。"
+        ),
     },
 }
 
+# 示例卡：(branch, zh, en)
+EXAMPLES: list[tuple[str, str, str]] = [
+    ("confession", "最近又忍不住暴饮暴食了", "I've been binge-eating again lately."),
+    ("confession", "没有按时锻炼", "I keep skipping my workouts."),
+    ("confession", "没有每天固定足够多的时间学习", "I haven't been putting in enough study time each day."),
+    ("pride", "我坚持了三个月终于有了结果", "I stuck with it for three months and it finally paid off."),
+    ("pride", "我在压力下守住了底线", "I held my line under pressure."),
+    ("pride", "我修好了别人都放弃的东西", "I fixed something everyone else had given up on."),
+]
 
 # 头像必须是 emoji / 图片路径（"◇" 这类几何符号会被当成图片路径而报错）
 ASSISTANT_AVATAR = "⚖️"
 USER_AVATAR = "🧭"
+
+
+# --------------------------------------------------------------------------- #
+# 基础设施
+# --------------------------------------------------------------------------- #
+@st.cache_resource(show_spinner=False)
+def _bootstrap():
+    """一次性：注入平台 secrets、构造 Redis 客户端、写入种子邀请码。"""
+    try:
+        register_secrets(dict(st.secrets))
+    except Exception:  # 无 secrets 文件（本地开发）时忽略
+        pass
+    client = get_redis_client()
+    quota.ensure_seed_invites(client, get_seed_invites())
+    return client
 
 
 def run_async(coro):
@@ -79,6 +153,25 @@ def run_async(coro):
     # 已有事件循环时，另开线程跑，避免 "coroutine already running"
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         return pool.submit(asyncio.run, coro).result()
+
+
+def resolve_visitor_key(salt: str) -> str:
+    """解析访客标识（IP 优先，拿不到则用会话 UUID 降级）。"""
+    headers: dict[str, str] = {}
+    ip = None
+    try:
+        headers = dict(st.context.headers)
+    except Exception:
+        headers = {}
+    try:
+        ip = st.context.ip_address
+    except Exception:
+        ip = None
+    if "visitor_id" not in st.session_state:
+        st.session_state.visitor_id = uuid.uuid4().hex
+    return quota.visitor_key(
+        quota.resolve_client_ip(headers, ip), st.session_state.visitor_id, salt
+    )
 
 
 def render_emotion(emo: dict, t: dict[str, str]) -> None:
@@ -97,12 +190,26 @@ def render_emotion(emo: dict, t: dict[str, str]) -> None:
     st.markdown(f"**{t['rationale']}** · {emo['rationale']}")
 
 
+def log_interaction(**fields) -> None:
+    """结构化日志（不含用户原文）。"""
+    logger.info(json.dumps({"app": "aletheia", **fields}, ensure_ascii=False))
+
+
 # --------------------------------------------------------------------------- #
 # 页面
 # --------------------------------------------------------------------------- #
 st.set_page_config(page_title="Aletheia", page_icon="◇", layout="centered")
 
-# 低饱和度 + 蓝色切换按钮
+client = _bootstrap()
+
+# 管理员页：仅 URL 带 ?admin=1 时进入（普通用户不可见）
+if st.query_params.get("admin") == "1":
+    from admin import render_admin  # noqa: PLC0415
+
+    render_admin(client)
+    st.stop()
+
+# 低饱和度 + 蓝色切换按钮 + 分支配色
 st.markdown(
     """
     <style>
@@ -118,7 +225,7 @@ st.markdown(
         background-color: #274d72;
         color: #ffffff;
     }
-    /* 身份标签 pill */
+    /* 身份标签 pill（按分支着色） */
     .identity-pill {
         display: inline-block;
         padding: 0.12rem 0.6rem;
@@ -128,19 +235,60 @@ st.markdown(
         font-size: 0.8rem;
         letter-spacing: 0.02em;
     }
+    .identity-pill.confession { border-color: #7c93ad; color: #3f5872; }
+    .identity-pill.pride { border-color: #d8c082; color: #8a6a1f; }
+    .identity-pill.neutral { border-color: #cfd8e3; color: #6b7a8d; }
+    /* 每条回复的轻量分支色标 */
+    .accent { height: 3px; width: 56px; border-radius: 3px; margin: 0 0 0.5rem 0; }
+    .accent.confession { background: #3f5872; }
+    .accent.pride { background: #b8892b; }
+    .accent.neutral { background: #c9d2dc; }
+    /* 示例卡按钮的轻微分支配色 */
+    .st-key-ex_c0 button, .st-key-ex_c1 button, .st-key-ex_c2 button {
+        border-color: #7c93ad; color: #3f5872;
+    }
+    .st-key-ex_p0 button, .st-key-ex_p1 button, .st-key-ex_p2 button {
+        border-color: #d8c082; color: #8a6a1f;
+    }
+    .examples-title { color: #6b7a8d; font-size: 0.85rem; margin: 0.2rem 0 0.4rem 0; }
+    .empty-hint { color: #8a94a3; font-size: 0.9rem; margin: 0.1rem 0 1rem 0; }
+    .footer-note {
+        color: #8a94a3; font-size: 0.75rem; line-height: 1.5;
+        margin-top: 0.5rem;
+    }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-if "lang" not in st.session_state:
-    st.session_state.lang = "en"
-if "messages" not in st.session_state:
-    st.session_state.messages = []
+# 会话状态
+for _k, _v in (
+    ("lang", "en"),
+    ("messages", []),
+    ("invited", False),
+    ("invite_highlight", False),
+):
+    st.session_state.setdefault(_k, _v)
 
 t = UI[st.session_state.lang]
+cfg = QuotaConfig.from_env()
+salt = get_ip_salt()
+vk = resolve_visitor_key(salt)
 
-# 顶栏：左标题 + 右语言切换
+
+def handle_invite(code: str) -> None:
+    """校验邀请码；成功则本次会话解锁更高额度。"""
+    if quota.validate_invite(client, code, get_seed_invites()):
+        st.session_state.invited = True
+        st.success(t["invite_ok"])
+        st.rerun()
+    else:
+        st.error(t["invite_bad"])
+
+
+# --------------------------------------------------------------------------- #
+# 顶栏：左标题 + 右语言切换；下方右侧：不显眼的邀请码入口
+# --------------------------------------------------------------------------- #
 left, right = st.columns([5, 1])
 with left:
     st.markdown(f"## {t['title']}")
@@ -148,9 +296,20 @@ with left:
         (m.get("identity") for m in reversed(st.session_state.messages) if m["role"] == "assistant"),
         "Aletheia",
     )
-    # 占位符：本轮出结果后原地刷新身份标签，无需整页 rerun
+    last_branch = next(
+        (
+            m.get("branch")
+            for m in reversed(st.session_state.messages)
+            if m["role"] == "assistant" and m.get("branch")
+        ),
+        None,
+    )
+    pill_cls = f" {last_branch}" if last_branch else ""
     pill_slot = st.empty()
-    pill_slot.markdown(f"<span class='identity-pill'>◇ {last_identity}</span>", unsafe_allow_html=True)
+    pill_slot.markdown(
+        f"<span class='identity-pill{pill_cls}'>◇ {last_identity}</span>",
+        unsafe_allow_html=True,
+    )
     st.caption(t["subtitle"])
 with right:
     st.write("")
@@ -158,45 +317,134 @@ with right:
         st.session_state.lang = "zh" if st.session_state.lang == "en" else "en"
         st.rerun()
 
+# 邀请码入口（居右、不显眼；命中上限时自动展开）
+_, invite_col = st.columns([2.4, 1])
+with invite_col:
+    with st.expander(t["invite_title"], expanded=st.session_state.invite_highlight):
+        code_in = st.text_input(
+            t["invite_placeholder"], key="invite_input", label_visibility="collapsed"
+        )
+        if st.button(t["invite_submit"], key="invite_btn", use_container_width=True):
+            handle_invite(code_in)
+
 st.divider()
 
+
+# --------------------------------------------------------------------------- #
 # 历史对话流
-for m in st.session_state.messages:
+# --------------------------------------------------------------------------- #
+def render_message(m: dict, t: dict[str, str]) -> None:
+    if m.get("notice"):
+        st.info(t[m["notice"]])
+        return
     avatar = ASSISTANT_AVATAR if m["role"] == "assistant" else USER_AVATAR
     with st.chat_message(m["role"], avatar=avatar):
+        if m["role"] == "assistant" and m.get("branch"):
+            st.markdown(
+                f"<div class='accent {m['branch']}'></div>", unsafe_allow_html=True
+            )
         st.markdown(m["content"])
         if m["role"] == "assistant" and m.get("emotion"):
             with st.expander(t["details"]):
                 render_emotion(m["emotion"], t)
 
-# 输入
-prompt = st.chat_input(t["placeholder"])
-if prompt:
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user", avatar=USER_AVATAR):
-        st.markdown(prompt)
 
-    with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
-        box = st.empty()
-        box.markdown(t["thinking"])
-        try:
-            result = run_async(run_pipeline(prompt, st.session_state.lang))
-            data = result.model_dump()
-            box.markdown(data["reply"])
-            pill_slot.markdown(
-                f"<span class='identity-pill'>◇ {data['identity']}</span>",
-                unsafe_allow_html=True,
-            )
-            with st.expander(t["details"]):
-                render_emotion(data["emotion"], t)
-            st.session_state.messages.append(
-                {
-                    "role": "assistant",
-                    "content": data["reply"],
-                    "identity": data["identity"],
-                    "emotion": data["emotion"],
-                }
-            )
-        except Exception as exc:  # noqa: BLE001 - 前端兜底，避免崩页
-            box.error(t["error"])
-            st.caption(f"{type(exc).__name__}: {exc}")
+# 空状态：示例卡 + 引导语
+if not st.session_state.messages:
+    st.markdown(f"<div class='empty-hint'>{t['empty_hint']}</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='examples-title'>{t['examples_title']}</div>", unsafe_allow_html=True)
+    ex_left, ex_right = st.columns(2)
+    for col, kind, prefix in ((ex_left, "confession", "ex_c"), (ex_right, "pride", "ex_p")):
+        with col:
+            for i, (branch, zh, en) in enumerate([e for e in EXAMPLES if e[0] == kind]):
+                label = zh if st.session_state.lang == "zh" else en
+                if st.button(label, key=f"{prefix}{i}", use_container_width=True):
+                    st.session_state.queued_prompt = label
+                    st.rerun()
+
+for m in st.session_state.messages:
+    render_message(m, t)
+
+# --------------------------------------------------------------------------- #
+# 输入与配额门禁
+# --------------------------------------------------------------------------- #
+queued = st.session_state.pop("queued_prompt", None)
+prompt = st.chat_input(t["placeholder"])
+user_text = prompt or queued
+
+if user_text:
+    st.session_state.messages.append({"role": "user", "content": user_text})
+    with st.chat_message("user", avatar=USER_AVATAR):
+        st.markdown(user_text)
+
+    day = quota.today_str()
+    decision = quota.decide(client, vk, day, st.session_state.invited, cfg)
+
+    if not decision.allowed:
+        notice = "limit_global" if decision.reason == "global" else (
+            "limit_invited" if st.session_state.invited else "limit_free"
+        )
+        st.session_state.messages.append({"role": "system", "notice": notice})
+        st.session_state.invite_highlight = True
+        log_interaction(
+            visitor_key=vk, lang=st.session_state.lang, allowed=False,
+            reason=decision.reason, used=decision.used, cap=decision.cap,
+            invited=st.session_state.invited, degraded=decision.degraded,
+        )
+        st.rerun()
+    else:
+        started = time.perf_counter()
+        with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
+            box = st.empty()
+            box.markdown(t["thinking"])
+            try:
+                result = run_async(run_pipeline(user_text, st.session_state.lang))
+                data = result.model_dump()
+                st.markdown(
+                    f"<div class='accent {data['branch']}'></div>", unsafe_allow_html=True
+                )
+                box.markdown(data["reply"])
+                pill_slot.markdown(
+                    f"<span class='identity-pill {data['branch']}'>◇ {data['identity']}</span>",
+                    unsafe_allow_html=True,
+                )
+                with st.expander(t["details"]):
+                    render_emotion(data["emotion"], t)
+                st.session_state.messages.append(
+                    {
+                        "role": "assistant",
+                        "content": data["reply"],
+                        "identity": data["identity"],
+                        "branch": data["branch"],
+                        "emotion": data["emotion"],
+                    }
+                )
+                used = quota.register_use(client, vk, day, cfg)
+                log_interaction(
+                    visitor_key=vk, lang=st.session_state.lang, allowed=True,
+                    branch=data["branch"], used=used, cap=decision.cap,
+                    invited=st.session_state.invited, degraded=decision.degraded,
+                    latency_ms=int((time.perf_counter() - started) * 1000),
+                )
+                # 完成最后一轮交互后，若已达上限 → 提示输入邀请码
+                if used is not None and used >= decision.cap:
+                    notice = "limit_invited" if st.session_state.invited else "limit_free"
+                    st.session_state.messages.append({"role": "system", "notice": notice})
+                    st.session_state.invite_highlight = True
+                    st.rerun()
+            except Exception as exc:  # noqa: BLE001 - 前端兜底，避免崩页
+                box.error(t["error"])
+                st.caption(f"{type(exc).__name__}: {exc}")
+                log_interaction(
+                    visitor_key=vk, lang=st.session_state.lang, allowed=True,
+                    error=type(exc).__name__,
+                )
+
+# 恢复（本轮渲染后自动收起，避免长期展开）
+st.session_state.invite_highlight = False
+
+# --------------------------------------------------------------------------- #
+# 页脚
+# --------------------------------------------------------------------------- #
+st.divider()
+st.markdown(f"<div class='footer-note'>{t['footer']}</div>", unsafe_allow_html=True)

@@ -4,4 +4,5 @@ openai
 pydantic
 python-dotenv
 streamlit
+requests          # V2：Upstash Redis（HTTP REST）配额存储
 pytest
