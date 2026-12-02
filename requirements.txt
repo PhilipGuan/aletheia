@@ -1,8 +1,9 @@
 # Aletheia 依赖（作业1 · openai-agents 版）
-agents
-openai
-pydantic
-python-dotenv
-streamlit
-requests          # V2：Upstash Redis（HTTP REST）配额存储
-pytest
+# 注意：包名是 openai-agents（import 名是 agents），不要写成 agents
+openai-agents==0.20.0
+openai==2.46.0
+pydantic==2.14.4
+python-dotenv==1.2.2
+streamlit==1.67.0
+requests==2.34.2          # V2：Upstash Redis（HTTP REST）配额存储
+pytest==9.2.0
