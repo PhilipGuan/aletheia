@@ -66,6 +66,6 @@ def test_custom_thresholds_are_honored():
 
 
 def test_identity_labels():
-    assert identity_for(Branch.CONFESSION) == "Aletheia · Confessor"
-    assert identity_for(Branch.PRIDE) == "Aletheia · Counselor"
-    assert identity_for(Branch.NEUTRAL) == "Aletheia"
+    assert identity_for(Branch.CONFESSION) == "Corleone · Confessor"
+    assert identity_for(Branch.PRIDE) == "Corleone · Counselor"
+    assert identity_for(Branch.NEUTRAL) == "Corleone"

@@ -14,9 +14,9 @@ from .schema import Branch, EmotionResult
 
 # 身份标签（前端展示用）
 IDENTITY: dict[Branch, str] = {
-    Branch.CONFESSION: "Aletheia · Confessor",
-    Branch.PRIDE: "Aletheia · Counselor",
-    Branch.NEUTRAL: "Aletheia",
+    Branch.CONFESSION: "Corleone · Confessor",
+    Branch.PRIDE: "Corleone · Counselor",
+    Branch.NEUTRAL: "Corleone",
 }
 
 

@@ -1,4 +1,4 @@
-# Aletheia V2 · 部署指南（Streamlit Community Cloud）
+# Corleone V2 · 部署指南（Streamlit Community Cloud）
 
 面向**第一次**使用 Streamlit Community Cloud 的操作者。全程约 5 个阶段，按顺序做即可。
 
@@ -41,7 +41,7 @@ git add app/streamlit_app.py app/admin.py \
         core/config.py core/quota.py core/redis_client.py \
         requirements.txt tests/test_quota.py PRD_V2.md .env.example
 
-git commit -m "feat: Aletheia V2 — 每日配额 / 邀请码 / 管理员页"
+git commit -m "feat: Corleone V2 — 每日配额 / 邀请码 / 管理员页"
 ```
 
 ### 1.3 关联远程并推送

@@ -1,4 +1,4 @@
-# Aletheia — AI 谘议系统
+# Corleone — AI 谘议系统
 
 > **作业1 · openai-agents 版**
 > 一套"情感感知型谘议系统"：接收一段文字，先识别情绪（**忏悔/自责** 或 **自豪/成就感**），
@@ -106,9 +106,9 @@ quota.decide(client, visitor_key, day, invited, cfg)
 ### 1.4 命名
 | 项 | 取值 |
 |---|---|
-| 项目代号 | **Aletheia**（希腊语：真相 / 去遮蔽） |
+| 项目代号 | **Corleone**（致敬《教父》Vito Corleone） |
 | 面向用户角色 | **The Counselor（谘议者）** |
-| 分支身份标签 | 忏悔 → `Aletheia · Confessor`；自豪 → `Aletheia · Counselor`；中性 → `Aletheia` |
+| 分支身份标签 | 忏悔 → `Corleone · Confessor`；自豪 → `Corleone · Counselor`；中性 → `Corleone` |
 
 ---
 
@@ -203,7 +203,7 @@ class EmotionResult(BaseModel):          # 进程1 的结构化输出
 
 class CounselingResult(BaseModel):       # 后端返回给前端
     branch: Branch
-    identity: str                        # "Aletheia · Confessor" 等
+    identity: str                        # "Corleone · Confessor" 等
     reply: str
     emotion: EmotionResult               # 供折叠区"透明度"展示
 ```
@@ -221,7 +221,7 @@ class CounselingResult(BaseModel):       # 后端返回给前端
 
 ### 5.1 两个独立 Agent，而非一个大 Agent
 - **进程1 `SentimentAnalyst`**：只做分类，绑定 `output_type=EmotionResult`，使用便宜快模型。
-- **进程2 人设 Agent**：按分支取 `Confessor` / `Counselor` / `Aletheia`，共用同一套写作模型。
+- **进程2 人设 Agent**：按分支取 `Confessor` / `Counselor` / `Corleone`，共用同一套写作模型。
 
 分开的好处：职责单一、模型可分别选型（快模型做分类、强模型做写作）、prompt 可独立迭代。
 
@@ -344,7 +344,7 @@ cd Week15/AI-Aletheia-Philip
 streamlit run app/streamlit_app.py
 ```
 
-- 顶部身份标签随分支变化（`Aletheia · Confessor` / `Aletheia · Counselor` / `Aletheia`）；
+- 顶部身份标签随分支变化（`Corleone · Confessor` / `Corleone · Counselor` / `Corleone`）；
 - 右上角蓝色按钮切换 **EN / 中文**，输出语言跟随切换；
 - 每条回复下方可展开**折叠区**，查看情感识别结果（family / 分数 / evidence / 理由）。
 

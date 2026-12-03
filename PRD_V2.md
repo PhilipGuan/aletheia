@@ -1,4 +1,4 @@
-# PRD V2 — Aletheia 公网版（MVP）
+# PRD V2 — Corleone 公网版（MVP）
 
 > 版本：v2.0（公网可访问 · 最小可行路径）
 > 落盘位置：`Week15/AI-Aletheia-Philip/PRD_V2.md`
@@ -231,8 +231,8 @@ redis_incr(f"alet:g:{today}")
 | 兜底 | 模型全失败 → 中性安全文案（V1 已有） |
 
 **页脚文案（草案）**
-> **zh**：Aletheia 提供的是反思性对话，不构成心理/医疗/法律建议。如你正处于危机中，请立即联系当地紧急服务或心理援助热线。
-> **en**：Aletheia offers reflective conversation only—not psychological, medical, or legal advice. If you are in crisis, please contact your local emergency services or a crisis hotline immediately.
+> **zh**：Corleone 提供的是反思性对话，不构成心理/医疗/法律建议。如你正处于危机中，请立即联系当地紧急服务或心理援助热线。
+> **en**：Corleone offers reflective conversation only—not psychological, medical, or legal advice. If you are in crisis, please contact your local emergency services or a crisis hotline immediately.
 
 ---
 

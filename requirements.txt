@@ -1,4 +1,4 @@
-# Aletheia 依赖（作业1 · openai-agents 版）
+# Corleone 依赖（作业1 · openai-agents 版）
 # 注意：包名是 openai-agents（import 名是 agents），不要写成 agents
 openai-agents==0.20.0
 openai==2.46.0

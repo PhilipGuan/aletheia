@@ -1,4 +1,4 @@
-"""Aletheia — 管理员页（V2）：邀请码的生成 / 列出 / 吊销。
+"""Corleone — 管理员页（V2）：邀请码的生成 / 列出 / 吊销。
 
 访问方式（PRD_V2 §5.6，双重保护）：
 1. URL 带 ``?admin=1``（普通用户看不到入口）；
@@ -61,9 +61,9 @@ def _gate() -> bool:
 
 def render_admin(client: RedisClient) -> None:
     """管理员页入口。"""
-    st.set_page_config(page_title="Aletheia · Admin", page_icon="🔑", layout="centered")
+    st.set_page_config(page_title="Corleone · Admin", page_icon="🔑", layout="centered")
     st.markdown(CSS, unsafe_allow_html=True)
-    st.markdown("<div class='admin-title'>Aletheia · 邀请码管理</div>", unsafe_allow_html=True)
+    st.markdown("<div class='admin-title'>Corleone · 邀请码管理</div>", unsafe_allow_html=True)
 
     if not _gate():
         return

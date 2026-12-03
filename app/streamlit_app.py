@@ -1,4 +1,4 @@
-"""Aletheia — Streamlit 前端（V2 公网版）。
+"""Corleone — Streamlit 前端（V2 公网版）。
 
 在 V1 基础上叠加 PRD_V2 的增量：
 - 空状态：双语**示例卡**（点击即发送）+ 引导语；
@@ -54,7 +54,7 @@ logger = logging.getLogger("aletheia")
 # --------------------------------------------------------------------------- #
 UI: dict[str, dict[str, str]] = {
     "en": {
-        "title": "Aletheia",
+        "title": "Corleone",
         "subtitle": "A truth-first counselor. Tell it what you did — or what you pulled off.",
         "tagline": "Sit. Tell me what you did.",
         "placeholder": "Write what weighs on you, or what you just pulled off…",
@@ -83,13 +83,13 @@ UI: dict[str, dict[str, str]] = {
         "limit_invited": "You've used today's quota. It resets at midnight (UTC+8).",
         "limit_global": "The service has reached today's capacity. Please try again tomorrow.",
         "footer": (
-            "Aletheia offers reflective conversation only—not psychological, "
+            "Corleone offers reflective conversation only—not psychological, "
             "medical, or legal advice. If you are in crisis, please contact your "
             "local emergency services or a crisis hotline immediately."
         ),
     },
     "zh": {
-        "title": "Aletheia",
+        "title": "Corleone",
         "subtitle": "一位以真相为先的谘议者。写下你的懊悔，或你的得意。",
         "tagline": "坐下。说出你的心里事。",
         "placeholder": "写下让你耿耿于怀的事，或你刚刚做成的事……",
@@ -118,7 +118,7 @@ UI: dict[str, dict[str, str]] = {
         "limit_invited": "已用完今日额度，明日 00:00（UTC+8）恢复。",
         "limit_global": "今日服务已满，请明日再试。",
         "footer": (
-            "Aletheia 提供的是反思性对话，不构成心理、医疗或法律建议。"
+            "Corleone 提供的是反思性对话，不构成心理、医疗或法律建议。"
             "如你正处于危机中，请立即联系当地紧急服务或心理援助热线。"
         ),
     },
@@ -248,6 +248,146 @@ def _inject_fly() -> None:
     components.html(_FLY_JS, height=0, width=0)
 
 
+def _inject_keep_top() -> None:
+    """空对话首屏：把主滚动容器钉在顶部。
+
+    规避 Streamlit 的已知问题——底部 chat_input + 空对话时，页面加载会自动
+    滚到底部（上游 PR #16980 修复，但 1.67.0 尚未包含）。空对话首屏应停在
+    顶部的 Hero 大图，因此这里在加载后短暂把滚动容器拉回顶部。
+    """
+    components.html(
+        """
+        <script>
+        (function () {
+          try {
+            var d = window.parent.document;
+            var m = d.querySelector('[data-testid="stAppScrollToBottomContainer"]')
+                 || d.querySelector('[data-testid="stMain"]');
+            if (!m) return;
+            var prev = m.style.scrollBehavior;
+            m.style.scrollBehavior = 'auto';
+            var done = false;
+            function stop() {
+              if (done) return;
+              done = true;
+              clearInterval(iv);
+              m.style.scrollBehavior = prev;
+              ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(function (ev) {
+                d.removeEventListener(ev, stop, true);
+              });
+            }
+            // 暴露给发送后的定位脚本：发送新问题时它与"钉住顶部"互斥，需立即放手
+            try { window.parent.__aletStopKeepTop = stop; } catch (e) {}
+            // 用户一旦主动交互（滚动/按键/触摸），立刻放手，不与其抢滚动
+            ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(function (ev) {
+              d.addEventListener(ev, stop, true);
+            });
+            var n = 0;
+            var iv = setInterval(function () {
+              m.scrollTop = 0;
+              if (++n > 60) stop();  // 约 3 秒后兜底停止
+            }, 50);
+          } catch (e) {}
+        })();
+        </script>
+        """,
+        height=0,
+        width=0,
+    )
+
+
+_SCROLL_TPL = """
+<script>
+(function () {
+  try {
+    var mode = __MODE__;
+    var win = window.parent, d = win.document;
+    // 若首屏"钉住顶部"仍在运行，先让它放手，避免与本次定位互相抢滚动
+    if (win.__aletStopKeepTop) { try { win.__aletStopKeepTop(); } catch (e) {} }
+
+    function headerBottom() {
+      var h = d.querySelector('header[data-testid="stHeader"]');
+      return h ? h.getBoundingClientRect().bottom : 60;
+    }
+    // 靠上但不贴顶：顶栏之下，约 12% 视口高度处
+    function targetTop() {
+      return Math.max(headerBottom() + 8, win.innerHeight * 0.12);
+    }
+    function inputReserve() {
+      var b = d.querySelector('[data-testid="stBottom"]')
+           || d.querySelector('[data-testid="stChatInput"]');
+      return b ? b.getBoundingClientRect().height : 96;
+    }
+    function scrollerOf(el) {
+      var p = el;
+      while (p && p !== d.body && p !== d.documentElement) {
+        var s = win.getComputedStyle(p);
+        if (/(auto|scroll|overlay)/.test(s.overflowY) && p.scrollHeight > p.clientHeight + 1) return p;
+        p = p.parentElement;
+      }
+      return null;  // 退回 window 滚动
+    }
+    function scrollTo(el, top) {
+      if (!el) return;
+      var delta = el.getBoundingClientRect().top - top;
+      if (!delta) return;
+      var sc = scrollerOf(el);
+      if (sc) sc.scrollTop += delta; else win.scrollBy(0, delta);
+    }
+    function lastAnswer() {
+      var ms = d.querySelectorAll('[data-testid="stChatMessage"]');
+      return ms.length ? ms[ms.length - 1] : null;
+    }
+
+    if (mode === 'question') {
+      var tries = 0;
+      (function find() {
+        var a = d.getElementById('alet-q-anchor');
+        if (!a && ++tries < 40) return void setTimeout(find, 50);
+        if (!a) return;
+        var holder = a.closest('[data-testid="stElementContainer"]') || a.parentElement || a;
+        var nxt = holder.nextElementSibling || holder;
+        // 优先取容器内的对话气泡本体，避免容器内边距带来的偏差
+        var q = (nxt.matches && nxt.matches('[data-testid="stChatMessage"]')) ? nxt
+              : ((nxt.querySelector && nxt.querySelector('[data-testid="stChatMessage"]')) || nxt);
+        scrollTo(q, targetTop());  // 把刚发出的这条问题放到视口靠上位置
+        // 答案渲染后轻滚一次：仅当首行被底部输入框遮住时，最小幅度上移
+        setTimeout(function () {
+          var ans = lastAnswer();
+          if (!ans) return;
+          var visibleBottom = win.innerHeight - inputReserve() - 12;
+          if (ans.getBoundingClientRect().top > visibleBottom) {
+            scrollTo(ans, win.innerHeight * 0.5);
+          }
+        }, 500);
+      })();
+    } else {
+      var alerts = d.querySelectorAll('[data-testid="stAlert"]');
+      var t = alerts.length ? alerts[alerts.length - 1] : lastAnswer();
+      scrollTo(t, targetTop());
+    }
+  } catch (e) {}
+})();
+</script>
+"""
+
+
+def _inject_scroll(mode: str) -> None:
+    """发送问题 / 出现系统提示后，柔和地把目标元素滚到视口靠上位置。
+
+    - ``mode="question"``：定位到刚发出的用户问题（由 ``#alet-q-anchor`` 标记），
+      并在答案渲染后轻滚一次，确保答案首行不被底部固定输入框遮住；
+    - ``mode="last"``：定位到最后一条系统提示（如免费额度耗尽）。
+
+    每次发送都会触发，故追问同样保持"问题靠上、答案在下"的展示效果。
+    """
+    components.html(
+        _SCROLL_TPL.replace("__MODE__", '"question"' if mode == "question" else '"last"'),
+        height=0,
+        width=0,
+    )
+
+
 # --------------------------------------------------------------------------- #
 # 基础设施
 # --------------------------------------------------------------------------- #
@@ -317,7 +457,7 @@ def log_interaction(**fields) -> None:
 # --------------------------------------------------------------------------- #
 # 页面
 # --------------------------------------------------------------------------- #
-st.set_page_config(page_title="Aletheia", page_icon="◇", layout="centered")
+st.set_page_config(page_title="Corleone", page_icon="◇", layout="centered")
 
 client = _bootstrap()
 
@@ -332,7 +472,9 @@ if st.query_params.get("admin") == "1":
 st.markdown(
     """
     <style>
-    .block-container { padding-top: 2.2rem; max-width: 780px; }
+    /* 顶部留白需盖过 Streamlit 顶栏（约 3.75rem / 60px，背景与页面同色但会盖住内容），
+       否则顶栏会把「头像缩小版 + Corleone 名称」的顶部裁掉。 */
+    .block-container { padding-top: 3.1rem; max-width: 780px; }
     /* 语言切换按钮：蓝色底 */
     .st-key-lang_toggle button {
         background-color: #2f5d8a;
@@ -434,6 +576,69 @@ st.markdown(
     @media (prefers-reduced-motion: reduce) {
         .alet-flyer { transition: none !important; }
     }
+    /* 顶栏语言按钮：与标题顶部对齐（原先靠一行空行占位，手机上会出现大片留白） */
+    .st-key-lang_toggle { margin-top: 0.5rem; }
+
+    /* ================= 手机端（<=640px）适配 ================= */
+    @media (max-width: 640px) {
+        /* 0) 修复 iOS Safari 聚焦输入框时"自动放大整页"（导致横向滑动、内容被裁切）：
+              当 input/textarea 字号 < 16px 时 Safari 会强制放大，这里统一提到 16px。 */
+        input, textarea, select,
+        [data-testid="stChatInputTextArea"],
+        [data-testid="stTextInputField"] {
+            font-size: 16px !important;
+        }
+        /* 1) 顶栏：标题与语言按钮保持同一行、不换行；按钮收窄到约两个字符宽，靠右上角 */
+        [data-testid="stHorizontalBlock"]:has(.st-key-lang_toggle) {
+            flex-wrap: nowrap !important;
+            align-items: flex-start;
+            gap: 0.35rem;
+        }
+        [data-testid="stHorizontalBlock"]:has(.st-key-lang_toggle) > [data-testid="stColumn"]:first-child {
+            flex: 1 1 auto !important;
+            width: auto !important;
+            min-width: 0 !important;
+        }
+        [data-testid="stHorizontalBlock"]:has(.st-key-lang_toggle) > [data-testid="stColumn"]:last-child {
+            flex: 0 0 auto !important;
+            width: auto !important;
+            min-width: 0 !important;
+        }
+        .st-key-lang_toggle { margin-top: 0.15rem; }
+        .st-key-lang_toggle button {
+            width: auto !important;
+            min-width: 2.6rem !important;
+            padding: 0.26rem 0.5rem !important;
+            font-size: 0.78rem !important;
+            line-height: 1.15 !important;
+            border-radius: 8px !important;
+        }
+        /* 顶栏元素整体略收，给正文腾空间 */
+        .alet-headtext h2 { font-size: 1.4rem; }
+        .alet-head { gap: 0.5rem; }
+        .alet-thumb { width: 34px; height: 34px; flex: 0 0 34px; }
+
+        /* 2) Hero：整屏垂直居中；图片完整展示（等比缩放、不裁切）
+           高度扣掉顶栏与底部输入条后，让「图 + 开场白」落在手机屏正中。 */
+        .alet-hero {
+            min-height: calc(100svh - 23.1rem);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            margin: 0.2rem 0 0 0;
+        }
+        .alet-hero-band { width: 100%; }
+        .alet-hero-img { max-height: 40svh; max-width: 86vw; }
+        .alet-tagline { font-size: 1.15rem; margin-top: 0.9rem; }
+    }
+
+    /* 矮屏（如 iPhone SE 667px）进一步压缩：底部输入条更占位，避免与图片/开场白重叠 */
+    @media (max-width: 640px) and (max-height: 760px) {
+        .alet-hero { min-height: calc(100svh - 25.6rem); }
+        .alet-hero-img { max-height: 30svh; }
+        .alet-tagline { font-size: 1.05rem; margin-top: 0.7rem; }
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -468,7 +673,7 @@ def handle_invite(code: str) -> None:
 # --------------------------------------------------------------------------- #
 # 顶栏：左标题 + 右语言切换；下方右侧：不显眼的邀请码入口
 # --------------------------------------------------------------------------- #
-left, right = st.columns([5, 1])
+left, right = st.columns([5, 1], vertical_alignment="top")
 with left:
     st.markdown(
         f"<div class='alet-head'>{thumb_html(st.session_state.hero_done)}"
@@ -477,7 +682,7 @@ with left:
     )
     last_identity = next(
         (m.get("identity") for m in reversed(st.session_state.messages) if m["role"] == "assistant"),
-        "Aletheia",
+        "Corleone",
     )
     last_branch = next(
         (
@@ -501,7 +706,6 @@ with left:
             unsafe_allow_html=True,
         )
 with right:
-    st.write("")
     if st.button(t["toggle"], key="lang_toggle", use_container_width=True):
         st.session_state.lang = "zh" if st.session_state.lang == "en" else "en"
         st.rerun()
@@ -514,6 +718,8 @@ if not st.session_state.messages:
     _hero = hero_html(fly=False, t=t)
     if _hero:
         hero_slot.markdown(_hero, unsafe_allow_html=True)
+    # 空对话首屏：规避 Streamlit 自动滚到底问题，让 Hero 停在首屏顶部
+    _inject_keep_top()
 elif not st.session_state.hero_done:
     _hero = hero_html(fly=True, t=t)
     if _hero:
@@ -591,6 +797,9 @@ user_text = prompt or queued
 
 if user_text:
     st.session_state.messages.append({"role": "user", "content": user_text})
+    # 页面锚点：与下方 _inject_scroll("question") 配合，把"刚发出的这条问题"
+    # 定位到视口靠上位置（其下方空间自然用于展示答案）
+    st.markdown("<div id='alet-q-anchor'></div>", unsafe_allow_html=True)
     with st.chat_message("user", avatar=USER_AVATAR):
         st.markdown(user_text)
 
@@ -668,22 +877,13 @@ if user_text:
 # 恢复（本轮渲染后自动收起，避免长期展开）
 st.session_state.invite_highlight = False
 
-# 新回复自动滚到可视区：让 parent 窗口滚到最底部
-components.html(
-    """
-    <script>
-    setTimeout(function () {
-        try {
-            var parentWin = window.parent;
-            var doc = parentWin.document;
-            parentWin.scrollTo(0, doc.body.scrollHeight);
-        } catch (e) {}
-    }, 120);
-    </script>
-    """,
-    height=0,
-    width=0,
-)
+# 滚动定位（替代原先"每次滚到整页最底"——那会把最新答案压到固定输入框之后）：
+# - 刚发送问题：把这条问题定位到视口靠上位置，下方腾出空间展示答案
+# - 出现系统提示（如额度耗尽）：把提示滚入视野
+if user_text:
+    _inject_scroll("question")
+elif st.session_state.messages and st.session_state.messages[-1].get("notice"):
+    _inject_scroll("last")
 
 # --------------------------------------------------------------------------- #
 # 页脚

@@ -1,4 +1,4 @@
-# PRD — Aletheia（AI 谘议系统）
+# PRD — Corleone（AI 谘议系统）
 
 > 版本：v1.0（作业1 · openai-agents 实现）
 > 落盘位置：`Week15/AI-Aletheia-Philip/`
@@ -9,7 +9,7 @@
 ## 1. 项目概述
 
 ### 1.1 一句话定义
-Aletheia 是一个**情感感知型谘议系统**：接收用户的一段文字，先识别其情绪（**忏悔/自责** 或 **自豪/成就感**），再以一位"**拒绝灌迷汤、逼你直面真相**"的睿智权威身份，给出**问责式**或**冷静献策式**的回应。
+Corleone 是一个**情感感知型谘议系统**：接收用户的一段文字，先识别其情绪（**忏悔/自责** 或 **自豪/成就感**），再以一位"**拒绝灌迷汤、逼你直面真相**"的睿智权威身份，给出**问责式**或**冷静献策式**的回应。
 
 ### 1.2 设计隐喻
 参考天主教"向神父告解、神父劝解"的经典结构，但**淡化宗教色彩、保留其权威感与仪式感**：
@@ -30,9 +30,9 @@ Aletheia 是一个**情感感知型谘议系统**：接收用户的一段文字�
 
 | 项 | 取值 |
 |---|---|
-| 项目代号 | **Aletheia**（希腊语：真相 / 去遮蔽） |
+| 项目代号 | **Corleone**（致敬《教父》Vito Corleone） |
 | 面向用户角色名 | **The Counselor（谘议者）** |
-| 分支身份标签 | 忏悔分支 → `Aletheia · Confessor`；自豪分支 → `Aletheia · Counselor`；中性 → `Aletheia` |
+| 分支身份标签 | 忏悔分支 → `Corleone · Confessor`；自豪分支 → `Corleone · Counselor`；中性 → `Corleone` |
 | 双语 | 中英双语，UI 可切换，输出语言跟随切换 |
 
 ---
@@ -126,7 +126,7 @@ class EmotionResult(BaseModel):
 ```python
 class CounselingResult(BaseModel):
     branch: Branch
-    identity: str                    # "Aletheia · Confessor" 等
+    identity: str                    # "Corleone · Confessor" 等
     reply: str                       # 人设回复正文
     emotion: EmotionResult           # 供折叠区"透明度"展示
 ```
@@ -268,7 +268,7 @@ async def run_pipeline(text: str, lang: str, history: list | None = None) -> Cou
 ## 12. UI / UX 规范
 
 - 框架：Streamlit 单文件。
-- 布局：顶部身份标签（`Aletheia · Confessor` 等）+ 右上角 **EN/ZH 蓝色切换按钮**。
+- 布局：顶部身份标签（`Corleone · Confessor` 等）+ 右上角 **EN/ZH 蓝色切换按钮**。
 - 交互：单输入框 + **对话流**（前端保留多条历史，后端仍单轮）。
 - 透明度：主区只显示人设回复；**折叠区**可展开查看 `EmotionResult`（family / 分数 / evidence）。
 - 视觉：**低饱和度**、克制的配色；非选中项调暗以突出选中项。
@@ -345,7 +345,7 @@ async def run_pipeline(text: str, lang: str, history: list | None = None) -> Cou
 
 | # | 决策 | 结论 |
 |---|---|---|
-| Q1 | 项目代号 | Aletheia；角色 The Counselor |
+| Q1 | 项目代号 | Corleone；角色 The Counselor |
 | Q2 | 分类体系 | 三分类；混合时忏悔优先；中性兜底 |
 | Q3/R2-Q1 | 识别机制 | **纯 LLM 结构化输出**（不做规则前置） |
 | Q4 | 架构映射 | 确定性编排（非 Handoff） |
