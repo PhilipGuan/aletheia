@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import hashlib
+import threading
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -47,17 +49,18 @@ def hash_visitor(raw: str, salt: str) -> str:
 def resolve_client_ip(
     headers: Mapping[str, str] | None, ip_address: str | None
 ) -> str | None:
-    """尽力解析真实客户端 IP：X-Forwarded-For 首跳 → st.context.ip_address。
+    """尽力解析真实客户端 IP：X-Forwarded-For **最后一跳** → ``st.context.ip_address``。
 
-    代理/负载均衡场景下 ``ip_address`` 常为 None（PRD_V2 F4），故优先看 XFF。
+    Q8=B：XFF 可被客户端伪造，前若干跳不可信；只取由可信平台代理**追加**的最后一跳，
+    缺失时再退回 ``st.context.ip_address``。
     """
     if headers:
         for key in ("X-Forwarded-For", "x-forwarded-for"):
             value = headers.get(key)
             if value:
-                first = value.split(",")[0].strip()
-                if first:
-                    return first
+                last = value.split(",")[-1].strip()
+                if last:
+                    return last
     return ip_address or None
 
 
@@ -132,6 +135,81 @@ def register_use(
         return used
     except RedisError:
         return None
+
+
+# --------------------------------------------------------------------------- #
+# 细粒度限流（Q7=A：会话最小间隔 / 每人每分钟 / 全局每分钟 / 输入长度）
+# --------------------------------------------------------------------------- #
+def gap_key(vk: str) -> str:
+    return f"alet:rl:gap:{vk}"
+
+
+def minute_key(vk: str) -> str:
+    return f"alet:rl:min:{vk}"
+
+
+def global_minute_key() -> str:
+    return "alet:rl:min:g"
+
+
+@dataclass(frozen=True)
+class RateDecision:
+    """一次限流判定结果。
+
+    ``reason``：ok / gap（间隔过近）/ minute（每人每分钟）/ global_minute（全局每分钟）。
+    """
+
+    allowed: bool
+    reason: Literal["ok", "gap", "minute", "global_minute"]
+    retry_after: int = 0
+    degraded: bool = False
+
+
+# 进程内弱兜底（Q9=A）：Redis 故障时仍做一次粗粒度限制，避免单进程内失控刷量。
+_MEM_LOCK = threading.Lock()
+_MEM_WINDOW = 60.0
+_MEM_HITS: dict[str, list[float]] = {}
+_MEM_GLOBAL: list[float] = []
+
+
+def _prune(now: float, hits: list[float]) -> list[float]:
+    return [t for t in hits if now - t < _MEM_WINDOW]
+
+
+def _memory_rate(vk: str, cfg: QuotaConfig, now: float) -> RateDecision:
+    with _MEM_LOCK:
+        hits = _prune(now, _MEM_HITS.get(vk, []))
+        g = _prune(now, _MEM_GLOBAL)
+        if hits and now - hits[-1] < cfg.min_gap_seconds:
+            return RateDecision(False, "gap", cfg.min_gap_seconds, degraded=True)
+        if len(g) >= cfg.global_per_minute_max:
+            return RateDecision(False, "global_minute", 60, degraded=True)
+        if len(hits) >= cfg.per_minute_max:
+            return RateDecision(False, "minute", 60, degraded=True)
+        hits.append(now)
+        g.append(now)
+        _MEM_HITS[vk] = hits
+        _MEM_GLOBAL[:] = g
+        return RateDecision(True, "ok", 0, degraded=True)
+
+
+def check_rate(client: RedisClient, vk: str, cfg: QuotaConfig) -> RateDecision:
+    """调用 LLM 前的细粒度限流；Redis 不可用 → 进程内弱兜底（Q9=A）。"""
+    now = time.time()
+    if not client.enabled:
+        return _memory_rate(vk, cfg, now)
+    try:
+        if not client.set_if_absent(gap_key(vk), cfg.min_gap_seconds):
+            return RateDecision(False, "gap", cfg.min_gap_seconds)
+        gminute = client.incr_with_ttl(global_minute_key(), 60)
+        if gminute > cfg.global_per_minute_max:
+            return RateDecision(False, "global_minute", 60)
+        minute = client.incr_with_ttl(minute_key(vk), 60)
+        if minute > cfg.per_minute_max:
+            return RateDecision(False, "minute", 60)
+        return RateDecision(True, "ok", 0)
+    except RedisError:
+        return _memory_rate(vk, cfg, now)
 
 
 # --------------------------------------------------------------------------- #

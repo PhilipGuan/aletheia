@@ -82,6 +82,9 @@ UI: dict[str, dict[str, str]] = {
         "limit_free": "You've used today's free quota. It resets at midnight (UTC+8); enter an invite code to continue.",
         "limit_invited": "You've used today's quota. It resets at midnight (UTC+8).",
         "limit_global": "The service has reached today's capacity. Please try again tomorrow.",
+        "rate_minute": "Easy there — you're going a bit fast. Take a breath, then carry on.",
+        "rate_global": "It's busy here right now — give it a moment, then try again.",
+        "too_long": "That's a bit long — trim it to under 2000 characters and let's talk.",
         "footer": (
             "Corleone offers reflective conversation only—not psychological, "
             "medical, or legal advice. If you are in crisis, please contact your "
@@ -117,6 +120,9 @@ UI: dict[str, dict[str, str]] = {
         "limit_free": "今日免费额度已用完，明日 00:00（UTC+8）恢复；有邀请码可继续。",
         "limit_invited": "已用完今日额度，明日 00:00（UTC+8）恢复。",
         "limit_global": "今日服务已满，请明日再试。",
+        "rate_minute": "你发得有点快，缓一缓，咱接着聊～",
+        "rate_global": "此刻人有点多，稍等片刻再继续～",
+        "too_long": "太长啦，精简到 2000 字以内，我们再聊～",
         "footer": (
             "Corleone 提供的是反思性对话，不构成心理、医疗或法律建议。"
             "如你正处于危机中，请立即联系当地紧急服务或心理援助热线。"
@@ -796,6 +802,12 @@ prompt = st.chat_input(t["placeholder"])
 user_text = prompt or queued
 
 if user_text:
+    # --- 安全 / 滥用防护：细粒度限流 + 长度软限（善意默认：轻提示、不卡死进程）---
+    # 间隔过近（3s 内重复提交）在写入对话之前拦截，静默忽略，避免留下无回应的消息。
+    rate = quota.check_rate(client, vk, cfg)
+    if not rate.allowed and rate.reason == "gap":
+        st.rerun()
+
     st.session_state.messages.append({"role": "user", "content": user_text})
     # 页面锚点：与下方 _inject_scroll("question") 配合，把"刚发出的这条问题"
     # 定位到视口靠上位置（其下方空间自然用于展示答案）
@@ -810,6 +822,25 @@ if user_text:
             hero_slot.markdown(_hero, unsafe_allow_html=True)
             _inject_fly()
         st.session_state.hero_done = True
+
+    # 超长输入：保留原文于对话流，仅轻提示（不清空、不崩）
+    if len(user_text) > cfg.input_max_chars:
+        st.session_state.messages.append({"role": "system", "notice": "too_long"})
+        log_interaction(
+            visitor_key=vk, lang=st.session_state.lang, allowed=False,
+            reason="too_long", chars=len(user_text),
+        )
+        st.rerun()
+
+    # 频次超限：插入一句轻提示，输入框不锁死、已输入内容不清空
+    if not rate.allowed:
+        notice = "rate_global" if rate.reason == "global_minute" else "rate_minute"
+        st.session_state.messages.append({"role": "system", "notice": notice})
+        log_interaction(
+            visitor_key=vk, lang=st.session_state.lang, allowed=False,
+            reason=rate.reason, degraded=rate.degraded,
+        )
+        st.rerun()
 
     day = quota.today_str()
     decision = quota.decide(client, vk, day, st.session_state.invited, cfg)

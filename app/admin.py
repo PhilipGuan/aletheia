@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import sys
+import uuid
 from pathlib import Path
 
 import streamlit as st
@@ -21,8 +22,13 @@ for _p in (str(_APP_DIR), str(_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from core import quota  # noqa: E402
-from core.config import get_admin_password, get_seed_invites  # noqa: E402
+from core import admin_auth, quota  # noqa: E402
+from core.config import (  # noqa: E402
+    AdminAuthConfig,
+    get_admin_password,
+    get_ip_salt,
+    get_seed_invites,
+)
 from core.redis_client import RedisClient  # noqa: E402
 
 CSS = """
@@ -36,8 +42,29 @@ code { font-size: 0.85rem; }
 """
 
 
-def _gate() -> bool:
-    """口令门禁：通过返回 True 并写入会话状态。"""
+def _admin_vh() -> str:
+    """管理员访客标识（用于失败计数隔离，不落明文 IP）。"""
+    headers: dict[str, str] = {}
+    ip = None
+    try:
+        headers = dict(st.context.headers)
+    except Exception:
+        headers = {}
+    try:
+        ip = st.context.ip_address
+    except Exception:
+        ip = None
+    if "admin_visitor_id" not in st.session_state:
+        st.session_state.admin_visitor_id = uuid.uuid4().hex
+    return quota.visitor_key(
+        quota.resolve_client_ip(headers, ip),
+        st.session_state.admin_visitor_id,
+        get_ip_salt(),
+    )
+
+
+def _gate(client: RedisClient) -> bool:
+    """口令门禁（Q13=A）：常数时间比较 + 连续失败临时锁定。"""
     if st.session_state.get("admin_unlocked"):
         return True
 
@@ -46,14 +73,25 @@ def _gate() -> bool:
         st.error("未配置 ALETHEIA_ADMIN_PASSWORD，管理员页不可用。")
         return False
 
+    cfg = AdminAuthConfig.from_env()
+    vh = _admin_vh()
+    lock_minutes = max(1, cfg.lock_seconds // 60)
+
+    if admin_auth.is_locked(client, vh, cfg):
+        st.error(f"口令尝试过于频繁，已临时锁定，请约 {lock_minutes} 分钟后再试。")
+        return False
+
     st.markdown("<div class='admin-sub'>请输入管理员口令解锁。</div>", unsafe_allow_html=True)
     with st.form("admin_login"):
         pwd = st.text_input("管理员口令", type="password", label_visibility="collapsed")
         submitted = st.form_submit_button("解锁")
     if submitted:
-        if pwd == password:
+        if admin_auth.verify_password(password, pwd):
+            admin_auth.clear_failures(client, vh)
             st.session_state.admin_unlocked = True
             st.rerun()
+        elif admin_auth.register_failure(client, vh, cfg):
+            st.error(f"口令错误次数过多，已临时锁定，请约 {lock_minutes} 分钟后再试。")
         else:
             st.error("口令错误。")
     return False
@@ -65,7 +103,7 @@ def render_admin(client: RedisClient) -> None:
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown("<div class='admin-title'>Corleone · 邀请码管理</div>", unsafe_allow_html=True)
 
-    if not _gate():
+    if not _gate(client):
         return
 
     if not client.enabled:

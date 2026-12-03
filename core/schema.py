@@ -29,6 +29,8 @@ class EmotionResult(BaseModel):
     取值范围约定：
     - confession_score / pride_score / intensity / confidence ∈ [0, 1]
     - evidence 必须是原文引用（原句），不得改写或编造
+    - risk / sensitive_category 为内容安全分级（见 ``core/safety.py``）；带默认值以兼容
+      历史单测与调用方，线上由模型在 strict schema 下强制输出。
     """
 
     primary_family: Literal["confession", "pride", "neutral"]
@@ -40,6 +42,12 @@ class EmotionResult(BaseModel):
     evidence: str
     rationale: str
     detected_lang: Literal["en", "zh", "other"]
+    # 内容安全分级：normal / sensitive / crisis（只升不降，见 safety.escalate_risk）
+    risk: Literal["normal", "sensitive", "crisis"] = "normal"
+    # 敏感类别细分（仅 risk=sensitive 时有效）
+    sensitive_category: Literal[
+        "none", "illegal", "sexual", "hate", "privacy", "professional", "political"
+    ] = "none"
 
 
 class CounselingResult(BaseModel):
@@ -49,3 +57,5 @@ class CounselingResult(BaseModel):
     identity: str
     reply: str
     emotion: EmotionResult
+    # 安全处置：normal / refuse / referral / disclaimer / redirect（见 core/safety.py）
+    action: str = "normal"

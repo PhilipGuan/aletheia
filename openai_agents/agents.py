@@ -30,12 +30,18 @@ def sentiment_agent() -> Agent:
     )
 
 
-def persona_agent(branch: Branch, lang: Lang, model) -> Agent:
-    """进程2：按分支选择人设，复用传入的模型对象。"""
+def persona_agent(branch: Branch, lang: Lang, model, extra_instructions: str | None = None) -> Agent:
+    """进程2：按分支选择人设，复用传入的模型对象。
+
+    ``extra_instructions``：内容安全附加约束（如专业建议免责、政治话题拉回），
+    追加在人格指令之后（见 ``core.safety.DISCLAIMER_NOTE`` / ``REDIRECT_NOTE``）。
+    """
     if branch is Branch.CONFESSION:
         name, instructions = "Confessor", confessor_instructions(lang)
     elif branch is Branch.PRIDE:
         name, instructions = "Counselor", coach_instructions(lang)
     else:
         name, instructions = "Corleone", neutral_instructions(lang)
+    if extra_instructions:
+        instructions = f"{instructions}\n\n{extra_instructions}"
     return Agent(name=name, model=model, instructions=instructions)

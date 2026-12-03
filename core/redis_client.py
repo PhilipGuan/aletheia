@@ -108,6 +108,11 @@ class RedisClient:
         except (TypeError, ValueError):
             return 0
 
+    def set_if_absent(self, key: str, ttl_seconds: int, value: str = "1") -> bool:
+        """``SET key value NX EX ttl``：键不存在并设置成功返回 True，键已存在返回 False。"""
+        result = self.command("SET", key, value, "NX", "EX", str(ttl_seconds))
+        return result is not None
+
     def sadd(self, key: str, *members: str) -> int:
         if not members:
             return 0

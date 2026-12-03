@@ -177,6 +177,11 @@ class QuotaConfig:
     invite_daily: int = 20
     global_daily_max: int = 200
     count_ttl_seconds: int = 172_800  # 48h，仅用于清理过期计数键
+    # --- 细粒度限流（Q7=A 四条全上）---
+    min_gap_seconds: int = 3           # 同访客两次提交的最小间隔（秒）
+    per_minute_max: int = 6            # 同访客每分钟上限
+    global_per_minute_max: int = 30    # 全局每分钟上限
+    input_max_chars: int = 2000        # 单次输入长度上限
 
     @classmethod
     def from_env(cls) -> "QuotaConfig":
@@ -193,6 +198,34 @@ class QuotaConfig:
             free_daily=_i("ALETHEIA_FREE_DAILY", 3),
             invite_daily=_i("ALETHEIA_INVITE_DAILY", 20),
             global_daily_max=_i("ALETHEIA_GLOBAL_DAILY_MAX", 200),
+            min_gap_seconds=_i("ALETHEIA_MIN_GAP_SECONDS", 3),
+            per_minute_max=_i("ALETHEIA_PER_MINUTE_MAX", 6),
+            global_per_minute_max=_i("ALETHEIA_GLOBAL_PER_MINUTE_MAX", 30),
+            input_max_chars=_i("ALETHEIA_INPUT_MAX_CHARS", 2000),
+        )
+
+
+@dataclass(frozen=True)
+class AdminAuthConfig:
+    """管理员页口令节流参数（Q13=A）。"""
+
+    max_fails: int = 5          # 连续失败达此次数 → 临时锁定
+    lock_seconds: int = 300     # 锁定时长（秒），同时也是失败计数的滑动窗口
+
+    @classmethod
+    def from_env(cls) -> "AdminAuthConfig":
+        load_env()
+
+        def _i(name: str, default: int) -> int:
+            raw = _env(name)
+            try:
+                return int(raw) if raw else default
+            except ValueError:
+                return default
+
+        return cls(
+            max_fails=_i("ALETHEIA_ADMIN_MAX_FAILS", 5),
+            lock_seconds=_i("ALETHEIA_ADMIN_LOCK_SECONDS", 300),
         )
 
 

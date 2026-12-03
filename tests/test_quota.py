@@ -124,9 +124,10 @@ def test_hash_visitor_is_salted_and_truncated():
     assert h != quota.hash_visitor("1.2.3.4", "other-salt")
 
 
-def test_resolve_client_ip_prefers_xff_first_hop():
+def test_resolve_client_ip_prefers_xff_last_hop():
+    # Q8=B：XFF 前若干跳可被伪造，只取可信平台代理追加的**最后一跳**。
     headers = {"X-Forwarded-For": "9.9.9.9, 10.0.0.1"}
-    assert quota.resolve_client_ip(headers, "10.0.0.1") == "9.9.9.9"
+    assert quota.resolve_client_ip(headers, "10.0.0.2") == "10.0.0.1"
     assert quota.resolve_client_ip({}, "10.0.0.1") == "10.0.0.1"
     assert quota.resolve_client_ip({}, None) is None
 
