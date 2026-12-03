@@ -2,10 +2,14 @@
 
 在 V1 基础上叠加 PRD_V2 的增量：
 - 空状态：双语**示例卡**（点击即发送）+ 引导语；
+- **人格具象化**：空对话时渲染 Hero 开场大图 + 开场白，首次交互后「飞」入顶栏角落成小像；
 - **按分支的轻量人格化配色**（忏悔=冷灰蓝 / 自豪=暖金）；
 - 右上角"语言切换"下方：**不显眼的邀请码入口**；
 - **每日配额门禁**：达上限后先完成最后一轮交互，再提示输入邀请码；
 - 页脚：**双语免责声明 + 危机求助资源**。
+
+素材替换：把新图放入 assets/persona/，命名为 hero / portrait（扩展名不限），
+同名覆盖即可，无需改代码。
 
 启动：
     streamlit run app/streamlit_app.py
@@ -14,6 +18,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import concurrent.futures
 import json
 import logging
@@ -51,6 +56,7 @@ UI: dict[str, dict[str, str]] = {
     "en": {
         "title": "Aletheia",
         "subtitle": "A truth-first counselor. Tell it what you did — or what you pulled off.",
+        "tagline": "Sit. Tell me what you did.",
         "placeholder": "Write what weighs on you, or what you just pulled off…",
         "toggle": "中文",
         "thinking": "Reading you…",
@@ -85,6 +91,7 @@ UI: dict[str, dict[str, str]] = {
     "zh": {
         "title": "Aletheia",
         "subtitle": "一位以真相为先的谘议者。写下你的懊悔，或你的得意。",
+        "tagline": "坐下。说出你的心里事。",
         "placeholder": "写下让你耿耿于怀的事，或你刚刚做成的事……",
         "toggle": "ENG",
         "thinking": "正在读你……",
@@ -130,6 +137,115 @@ EXAMPLES: list[tuple[str, str, str]] = [
 # 头像必须是 emoji / 图片路径（"◇" 这类几何符号会被当成图片路径而报错）
 ASSISTANT_AVATAR = "⚖️"
 USER_AVATAR = "🧭"
+
+
+# --------------------------------------------------------------------------- #
+# 人格具象化素材
+# 替换方式：把新图放进 assets/persona/，命名为 hero / portrait（扩展名不限），
+# 同名覆盖即可，无需改代码。缺失时优雅降级（不显示，不崩页）。
+# --------------------------------------------------------------------------- #
+_ASSETS_DIR = _ROOT / "assets" / "persona"
+_IMG_EXTS = (".png", ".jpg", ".jpeg", ".webp")
+_IMG_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
+
+
+def find_asset(name: str) -> Path | None:
+    """按扩展名优先级查找素材；缺失则返回 None。"""
+    for ext in _IMG_EXTS:
+        p = _ASSETS_DIR / f"{name}{ext}"
+        if p.is_file():
+            return p
+    return None
+
+
+@st.cache_data(show_spinner=False)
+def _asset_data_uri(path_str: str) -> str:
+    """把本地图片读成 base64 data URI，便于在自定义 HTML/CSS 中内联显示。"""
+    p = Path(path_str)
+    mime = _IMG_MIME.get(p.suffix.lower(), "image/png")
+    return f"data:{mime};base64,{base64.b64encode(p.read_bytes()).decode()}"
+
+
+def hero_html(fly: bool, t: dict[str, str]) -> str:
+    """Hero 开场大图（fly=True 时附加渐隐类，作为 JS 失败时的兜底）。"""
+    p = find_asset("hero")
+    if p is None:
+        return ""
+    cls = "alet-hero fade-out" if fly else "alet-hero"
+    return (
+        f"<div class='{cls}' id='alet-hero'>"
+        f"<div class='alet-hero-band'>"
+        f"<img id='alet-hero-img' class='alet-hero-img' src='{_asset_data_uri(str(p))}' alt=''>"
+        f"</div>"
+        f"<div class='alet-tagline'>{t['tagline']}</div>"
+        f"</div>"
+    )
+
+
+def thumb_html(show: bool) -> str:
+    """顶栏角落小像（收起后的常驻人格锚点）。"""
+    p = find_asset("portrait")
+    if p is None:
+        return ""
+    cls = "alet-thumb on" if show else "alet-thumb"
+    return (
+        f"<div class='{cls}' id='alet-thumb'>"
+        f"<img src='{_asset_data_uri(str(p))}' alt=''>"
+        f"</div>"
+    )
+
+
+# 收起动画：把 Hero 大图克隆后"飞"到角落小像的位置（真·形变）。
+# 与项目既有的"自动滚到底"脚本同法——经 window.parent 操作主文档。
+_FLY_JS = """
+<script>
+(function () {
+  function go() {
+    try {
+      var win = window.parent, doc = win.document;
+      var hero = doc.getElementById('alet-hero');
+      var heroImg = doc.getElementById('alet-hero-img');
+      var thumb = doc.getElementById('alet-thumb');
+      if (!hero || !heroImg || !thumb) return;
+      var first = heroImg.getBoundingClientRect();
+      var last = thumb.getBoundingClientRect();
+      var clone = heroImg.cloneNode(true);
+      clone.removeAttribute('id');
+      clone.className = 'alet-flyer';
+      clone.style.left = first.left + 'px';
+      clone.style.top = first.top + 'px';
+      clone.style.width = first.width + 'px';
+      clone.style.height = first.height + 'px';
+      doc.body.appendChild(clone);
+      thumb.classList.add('on');
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          clone.style.left = last.left + 'px';
+          clone.style.top = last.top + 'px';
+          clone.style.width = last.width + 'px';
+          clone.style.height = last.height + 'px';
+          clone.style.borderRadius = '50%';
+        });
+      });
+      setTimeout(function () { if (clone.parentNode) clone.remove(); }, 900);
+      setTimeout(function () { hero.style.display = 'none'; }, 850);
+    } catch (e) {}
+  }
+  if (document.readyState === 'complete') go();
+  else window.addEventListener('load', go);
+})();
+</script>
+"""
+
+
+def _inject_fly() -> None:
+    """注入收起动画脚本。"""
+    components.html(_FLY_JS, height=0, width=0)
 
 
 # --------------------------------------------------------------------------- #
@@ -275,6 +391,49 @@ st.markdown(
     .inline-invite {
         margin-top: 0.4rem;
     }
+    /* ---------- 人格具象化：Hero 大图 / 角落小像 / 收起动画 ---------- */
+    .alet-head { display: flex; align-items: center; gap: .7rem; }
+    .alet-headtext h2 { margin: 0; padding: 0; font-size: 1.6rem; font-weight: 700; }
+    .alet-thumb {
+        width: 44px; height: 44px; border-radius: 50%; overflow: hidden; flex: 0 0 44px;
+        border: 1px solid #e2ddd6; background: #12100e;
+        opacity: 0; transition: opacity .5s ease;
+    }
+    .alet-thumb.on { opacity: 1; }
+    .alet-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .alet-hero { margin: 1.4rem 0 .2rem; }
+    .alet-hero-band {
+        background: radial-gradient(ellipse at 50% 42%, #1e1b17 0%, #12100e 68%);
+        border-radius: 18px;
+        padding: 1.1rem;
+        display: flex; align-items: center; justify-content: center;
+        -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
+                mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
+    }
+    .alet-hero-img {
+        max-height: 340px; max-width: 100%; width: auto; display: block; border-radius: 10px;
+    }
+    .alet-tagline {
+        text-align: center; margin-top: 1rem;
+        font-family: Georgia, "Songti SC", "Noto Serif SC", serif;
+        font-size: 1.35rem; letter-spacing: .03em; color: #3a3632;
+    }
+    /* JS 失败时的兜底：直接渐隐收起 */
+    .alet-hero.fade-out { animation: aletHeroOut .8s ease .05s forwards; }
+    @keyframes aletHeroOut {
+        to { opacity: 0; max-height: 0; margin: 0; padding: 0; overflow: hidden; }
+    }
+    /* 飞行中的克隆（真·收起动画） */
+    .alet-flyer {
+        position: fixed; z-index: 9999; object-fit: cover; pointer-events: none;
+        border-radius: 10px;
+        transition: left .72s cubic-bezier(.6,.02,.2,1), top .72s cubic-bezier(.6,.02,.2,1),
+                    width .72s cubic-bezier(.6,.02,.2,1), height .72s cubic-bezier(.6,.02,.2,1),
+                    border-radius .72s cubic-bezier(.6,.02,.2,1);
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .alet-flyer { transition: none !important; }
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -286,6 +445,7 @@ for _k, _v in (
     ("messages", []),
     ("invited", False),
     ("invite_highlight", False),
+    ("hero_done", False),
 ):
     st.session_state.setdefault(_k, _v)
 
@@ -310,7 +470,11 @@ def handle_invite(code: str) -> None:
 # --------------------------------------------------------------------------- #
 left, right = st.columns([5, 1])
 with left:
-    st.markdown(f"## {t['title']}")
+    st.markdown(
+        f"<div class='alet-head'>{thumb_html(st.session_state.hero_done)}"
+        f"<div class='alet-headtext'><h2>{t['title']}</h2></div></div>",
+        unsafe_allow_html=True,
+    )
     last_identity = next(
         (m.get("identity") for m in reversed(st.session_state.messages) if m["role"] == "assistant"),
         "Aletheia",
@@ -341,6 +505,21 @@ with right:
     if st.button(t["toggle"], key="lang_toggle", use_container_width=True):
         st.session_state.lang = "zh" if st.session_state.lang == "en" else "en"
         st.rerun()
+
+# 人格具象化：Hero 开场大图（空对话时）
+# - 空对话：渲染静态大图
+# - 已有对话且尚未收起：渲染大图 + 注入飞行脚本，完成后置 hero_done
+hero_slot = st.empty()
+if not st.session_state.messages:
+    _hero = hero_html(fly=False, t=t)
+    if _hero:
+        hero_slot.markdown(_hero, unsafe_allow_html=True)
+elif not st.session_state.hero_done:
+    _hero = hero_html(fly=True, t=t)
+    if _hero:
+        hero_slot.markdown(_hero, unsafe_allow_html=True)
+        _inject_fly()
+    st.session_state.hero_done = True
 
 # 邀请码入口（居右、不显眼；命中上限时自动展开）
 _, invite_col = st.columns([2.4, 1])
@@ -414,6 +593,14 @@ if user_text:
     st.session_state.messages.append({"role": "user", "content": user_text})
     with st.chat_message("user", avatar=USER_AVATAR):
         st.markdown(user_text)
+
+    # 首次交互：Hero 大图收起为角落小像（完成"动线"闭环）
+    if not st.session_state.hero_done:
+        _hero = hero_html(fly=True, t=t)
+        if _hero:
+            hero_slot.markdown(_hero, unsafe_allow_html=True)
+            _inject_fly()
+        st.session_state.hero_done = True
 
     day = quota.today_str()
     decision = quota.decide(client, vk, day, st.session_state.invited, cfg)

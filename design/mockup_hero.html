@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Aletheia · Hero 交互 Mockup</title>
+<style>
+  :root {
+    --bg: #f7f5f2;
+    --ink: #2b2b2b;
+    --muted: #8a94a3;
+    --confession: #3f5872;
+    --pride: #b8892b;
+    --band: #12100e;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 780px; margin: 0 auto; padding: 2.2rem 1.2rem 4rem; }
+
+  /* ---------- 顶栏 ---------- */
+  .topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+  .brand { display: flex; align-items: center; gap: .7rem; }
+  .thumb {
+    width: 44px; height: 44px; border-radius: 50%;
+    overflow: hidden; flex: 0 0 44px;
+    border: 1px solid #e2ddd6; background: var(--band);
+    opacity: 0; transform: scale(.6);
+    transition: opacity .45s ease, transform .45s ease;
+  }
+  .thumb.on { opacity: 1; transform: scale(1); }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .title-block h1 { margin: 0; font-size: 1.7rem; letter-spacing: .01em; font-weight: 700; }
+  .pill {
+    display: inline-block; margin-top: .35rem;
+    padding: .12rem .6rem; border: 1px solid #cfd8e3; border-radius: 999px;
+    color: #3f5872; font-size: .8rem; letter-spacing: .02em;
+  }
+  .pill.confession { border-color: #7c93ad; color: var(--confession); }
+  .subtitle { color: var(--muted); font-size: .92rem; margin-top: .3rem; }
+  .lang-btn {
+    background: #2f5d8a; color: #fff; border: none; border-radius: 8px;
+    padding: .45rem .9rem; font-weight: 600; cursor: pointer; font-size: .85rem;
+  }
+  .lang-btn:hover { background: #274d72; }
+
+  /* ---------- Hero 带 ---------- */
+  .hero {
+    margin-top: 1.6rem;
+    transition: opacity .5s ease, margin-top .5s ease;
+  }
+  .hero.hidden { opacity: 0; margin-top: 0; pointer-events: none; }
+  .hero-band {
+    position: relative;
+    background: radial-gradient(ellipse at 50% 42%, #1e1b17 0%, var(--band) 68%);
+    border-radius: 18px;
+    padding: 1.2rem;
+    display: flex; align-items: center; justify-content: center;
+    /* 边缘羽化，融入浅色页面 */
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
+            mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
+  }
+  .hero-img {
+    max-height: 360px; max-width: 100%; width: auto; display: block;
+    border-radius: 10px;
+  }
+  .tagline {
+    text-align: center; margin-top: 1.1rem;
+    font-family: Georgia, "Songti SC", "Noto Serif SC", serif;
+    font-size: 1.45rem; letter-spacing: .03em; color: #3a3632;
+    transition: opacity .5s ease;
+  }
+  .tagline.hidden { opacity: 0; }
+
+  /* ---------- 输入区 ---------- */
+  .input-row { display: flex; gap: .6rem; margin-top: 1.4rem; }
+  .input-row input {
+    flex: 1; padding: .8rem 1rem; font-size: .95rem;
+    border: 1px solid #ddd6cd; border-radius: 10px; background: #fff; color: var(--ink);
+    outline: none;
+  }
+  .input-row input:focus { border-color: #b8892b; box-shadow: 0 0 0 3px rgba(184,137,43,.12); }
+  .send-btn {
+    background: #2b2b2b; color: #fff; border: none; border-radius: 10px;
+    padding: .8rem 1.2rem; font-weight: 600; cursor: pointer;
+  }
+  .send-btn:hover { background: #000; }
+
+  .hint { color: var(--muted); font-size: .82rem; margin-top: .7rem; }
+
+  /* ---------- 示例卡 ---------- */
+  .examples { margin-top: 1.4rem; }
+  .examples-title { color: var(--muted); font-size: .85rem; margin-bottom: .5rem; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+  .card {
+    background: #fff; border: 1px solid #ddd6cd; border-radius: 10px;
+    padding: .7rem .8rem; font-size: .86rem; cursor: pointer; text-align: left;
+    color: #3f5872; transition: border-color .2s ease, transform .1s ease;
+  }
+  .card.pride { color: #8a6a1f; }
+  .card:hover { border-color: #b8892b; transform: translateY(-1px); }
+
+  /* ---------- 收起后的对话 ---------- */
+  .convo { margin-top: 1.4rem; display: none; }
+  .convo.on { display: block; animation: fadeUp .5s ease both; }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(8px);} to { opacity:1; transform:none;} }
+  .msg { display: flex; gap: .7rem; margin-bottom: 1.1rem; }
+  .avatar {
+    width: 32px; height: 32px; border-radius: 50%; flex: 0 0 32px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: .95rem; background: #ece7e0;
+  }
+  .avatar.a { background: var(--band); color: #e9dcc0; }
+  .bubble { background: #fff; border: 1px solid #eae4dc; border-radius: 12px; padding: .7rem .9rem; font-size: .93rem; }
+  .accent { height: 3px; width: 56px; border-radius: 3px; margin-bottom: .5rem; background: var(--confession); }
+  .accent.pride { background: var(--pride); }
+
+  /* ---------- 飞行中的克隆（真·收起动画） ---------- */
+  .flyer {
+    position: fixed; z-index: 999; object-fit: cover;
+    transition: left .72s cubic-bezier(.6,.02,.2,1),
+                top .72s cubic-bezier(.6,.02,.2,1),
+                width .72s cubic-bezier(.6,.02,.2,1),
+                height .72s cubic-bezier(.6,.02,.2,1),
+                border-radius .72s cubic-bezier(.6,.02,.2,1);
+    pointer-events: none;
+  }
+
+  /* ---------- 底部说明 ---------- */
+  .note { margin-top: 3rem; padding-top: 1.2rem; border-top: 1px solid #eae4dc; color: var(--muted); font-size: .8rem; line-height: 1.7; }
+  .note b { color: #555; }
+  .reset { background: #fff; border: 1px solid #ddd6cd; border-radius: 8px; padding: .4rem .8rem; font-size: .8rem; cursor: pointer; color: #555; }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- 顶栏 -->
+  <div class="topbar">
+    <div class="brand">
+      <div class="thumb" id="thumb"><img src="../assets/persona/portrait.jpg" alt="Aletheia" /></div>
+      <div class="title-block">
+        <h1>Aletheia</h1>
+        <span class="pill" id="pill">◇ Aletheia</span>
+        <div class="subtitle" id="subtitle">A truth-first counselor. Tell it what you did — or what you pulled off.</div>
+      </div>
+    </div>
+    <button class="lang-btn" id="langBtn">中文</button>
+  </div>
+
+  <!-- Hero -->
+  <div class="hero" id="hero">
+    <div class="hero-band">
+      <img class="hero-img" id="heroImg" src="../assets/persona/hero.jpg" alt="Aletheia" />
+    </div>
+    <div class="tagline" id="tagline">Sit. Tell me what you did.</div>
+  </div>
+
+  <!-- 输入 -->
+  <div class="input-row">
+    <input id="input" placeholder="Write what weighs on you, or what you just pulled off…" />
+    <button class="send-btn" id="send">Send</button>
+  </div>
+  <div class="hint" id="hint">点击 Send 或下方示例卡，观看「大图收起 → 角落小像」的过渡。</div>
+
+  <!-- 示例卡 -->
+  <div class="examples" id="examples">
+    <div class="examples-title">Try one of these:</div>
+    <div class="grid">
+      <button class="card confession" data-zh="最近又忍不住暴饮暴食了" data-en="I've been binge-eating again lately.">I've been binge-eating again lately.</button>
+      <button class="card pride" data-zh="我坚持了三个月终于有了结果" data-en="I stuck with it for three months and it finally paid off.">I stuck with it for three months and it finally paid off.</button>
+      <button class="card confession" data-zh="没有按时锻炼" data-en="I keep skipping my workouts.">I keep skipping my workouts.</button>
+      <button class="card pride" data-zh="我修好了别人都放弃的东西" data-en="I fixed something everyone else had given up on.">I fixed something everyone else had given up on.</button>
+    </div>
+  </div>
+
+  <!-- 收起后的对话 -->
+  <div class="convo" id="convo">
+    <div class="msg">
+      <div class="avatar">🧭</div>
+      <div class="bubble" id="userBubble">I keep skipping my workouts.</div>
+    </div>
+    <div class="msg">
+      <div class="avatar a">⚖️</div>
+      <div class="bubble">
+        <div class="accent confession"></div>
+        <div>You named it plainly. That's not nothing — most people hide it behind "I've been busy." So: what does skipping actually buy you right now?</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>状态说明</b><br />
+    1. <b>HERO 态</b>：大图 + 开场白，图底羽化融入页面，视线由 图 → 开场白 → 输入框 自然下移。<br />
+    2. <b>过渡</b>：首次发送时，大图从原位「飞」向顶栏角落，收缩为 44px 圆形小像（真·形变收起）。<br />
+    3. <b>CONVERSATION 态</b>：小像常驻顶栏，作为「谘议者始终在场」的锚点；对话区浮现。<br /><br />
+    <button class="reset" id="reset">↺ 重置演示</button>
+  </div>
+
+</div>
+
+<script>
+  const hero = document.getElementById('hero');
+  const heroImg = document.getElementById('heroImg');
+  const tagline = document.getElementById('tagline');
+  const thumb = document.getElementById('thumb');
+  const convo = document.getElementById('convo');
+  const examples = document.getElementById('examples');
+  const input = document.getElementById('input');
+  const userBubble = document.getElementById('userBubble');
+  const hint = document.getElementById('hint');
+  const pill = document.getElementById('pill');
+  const subtitle = document.getElementById('subtitle');
+  const langBtn = document.getElementById('langBtn');
+  const cardEls = () => document.querySelectorAll('.card');
+
+  let lang = 'en';
+  const L = {
+    en: {
+      sub: "A truth-first counselor. Tell it what you did — or what you pulled off.",
+      tagline: "Sit. Tell me what you did.",
+      placeholder: "Write what weighs on you, or what you just pulled off…",
+      hint: '点击 Send 或下方示例卡，观看「大图收起 → 角落小像」的过渡。',
+      toggle: '中文',
+    },
+    zh: {
+      sub: "一位以真相为先的谘议者。写下你的懊悔，或你的得意。",
+      tagline: "坐下。说出你的心里事。",
+      placeholder: "写下让你耿耿于怀的事，或你刚刚做成的事……",
+      hint: '点击「发送」或下方示例卡，观看「大图收起 → 角落小像」的过渡。',
+      toggle: 'ENG',
+    }
+  };
+  const sendLabel = { en: 'Send', zh: '发送' };
+
+  function applyLang() {
+    subtitle.textContent = L[lang].sub;
+    tagline.textContent = L[lang].tagline;
+    input.placeholder = L[lang].placeholder;
+    hint.textContent = L[lang].hint;
+    langBtn.textContent = L[lang].toggle;
+    document.getElementById('send').textContent = sendLabel[lang];
+    cardEls().forEach(c => { c.textContent = lang === 'zh' ? c.dataset.zh : c.dataset.en; });
+  }
+  langBtn.addEventListener('click', () => { lang = lang === 'en' ? 'zh' : 'en'; applyLang(); });
+
+  let collapsed = false;
+
+  function collapse(userText) {
+    if (collapsed) return;
+    collapsed = true;
+
+    const first = heroImg.getBoundingClientRect();
+    // 先让角像占位并显示（用于测量目标位置），但先隐形，避免与飞行的克隆重叠闪烁
+    thumb.classList.add('on');
+    thumb.style.visibility = 'hidden';
+    const last = thumb.getBoundingClientRect();
+    thumb.style.visibility = '';
+
+    // 克隆一张图，从 hero 位置飞到角像位置
+    const flyer = heroImg.cloneNode(true);
+    flyer.className = 'flyer';
+    flyer.style.left = first.left + 'px';
+    flyer.style.top = first.top + 'px';
+    flyer.style.width = first.width + 'px';
+    flyer.style.height = first.height + 'px';
+    flyer.style.borderRadius = '10px';
+    document.body.appendChild(flyer);
+
+    // 触发一次重排后再改到目标位置，产生过渡
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      flyer.style.left = last.left + 'px';
+      flyer.style.top = last.top + 'px';
+      flyer.style.width = last.width + 'px';
+      flyer.style.height = last.height + 'px';
+      flyer.style.borderRadius = '50%';
+    }));
+
+    // 同时开始淡出 hero 与示例卡、淡入对话
+    hero.classList.add('hidden');
+    tagline.classList.add('hidden');
+    examples.style.transition = 'opacity .45s ease';
+    examples.style.opacity = '0';
+    setTimeout(() => { examples.style.display = 'none'; }, 450);
+
+    setTimeout(() => {
+      userBubble.textContent = userText;
+      convo.classList.add('on');
+      pill.textContent = '◇ Aletheia · Confessor';
+      pill.classList.add('confession');
+    }, 260);
+
+    // 飞行结束清理
+    flyer.addEventListener('transitionend', () => {
+      flyer.remove();
+      thumb.classList.add('on');
+    }, { once: true });
+    // 兜底
+    setTimeout(() => { if (flyer.parentNode) flyer.remove(); thumb.classList.add('on'); }, 900);
+  }
+
+  document.getElementById('send').addEventListener('click', () => {
+    const txt = input.value.trim() || (lang === 'zh' ? '我最近总是没有按时锻炼。' : 'I keep skipping my workouts.');
+    collapse(txt);
+  });
+  cardEls().forEach(c => c.addEventListener('click', () => collapse(c.textContent)));
+
+  document.getElementById('reset').addEventListener('click', () => location.reload());
+
+  applyLang();
+</script>
+</body>
+</html>
