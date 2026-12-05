@@ -56,7 +56,8 @@ UI: dict[str, dict[str, str]] = {
     "en": {
         "title": "Corleone",
         "subtitle": "A truth-first counselor. Tell it what you did — or what you pulled off.",
-        "tagline": "Sit. Tell me what you did.",
+        "tagline": "Sit.",
+        "tagline_lit": "Tell me what you did.",
         "placeholder": "Write what weighs on you, or what you just pulled off…",
         "toggle": "中文",
         "thinking": "Reading you…",
@@ -94,7 +95,8 @@ UI: dict[str, dict[str, str]] = {
     "zh": {
         "title": "Corleone",
         "subtitle": "一位以真相为先的谘议者。写下你的懊悔，或你的得意。",
-        "tagline": "坐下。说出你的心里事。",
+        "tagline": "坐下。",
+        "tagline_lit": "说出你的心里事。",
         "placeholder": "写下让你耿耿于怀的事，或你刚刚做成的事……",
         "toggle": "ENG",
         "thinking": "正在读你……",
@@ -188,21 +190,20 @@ def hero_html(fly: bool, t: dict[str, str]) -> str:
         f"<div class='alet-hero-band'>"
         f"<img id='alet-hero-img' class='alet-hero-img' src='{_asset_data_uri(str(p))}' alt=''>"
         f"</div>"
-        f"<div class='alet-tagline'>{t['tagline']}</div>"
+        f"<div class='alet-tagline'>{t['tagline']} "
+        f"<span class='lit'>{t['tagline_lit']}</span></div>"
         f"</div>"
     )
 
 
-def thumb_html(show: bool) -> str:
-    """顶栏角落小像（收起后的常驻人格锚点）。"""
+def thumb_html(hero_done: bool) -> str:
+    """顶栏标记：未交互时显示印章「C」；交互后换成人物小像（收起动画的目标）。"""
     p = find_asset("portrait")
-    if p is None:
-        return ""
-    cls = "alet-thumb on" if show else "alet-thumb"
+    thumb_cls = "alet-thumb on" if (hero_done and p is not None) else "alet-thumb"
+    thumb_img = f"<img src='{_asset_data_uri(str(p))}' alt=''>" if p is not None else ""
     return (
-        f"<div class='{cls}' id='alet-thumb'>"
-        f"<img src='{_asset_data_uri(str(p))}' alt=''>"
-        f"</div>"
+        f"<div class='alet-seal'>C</div>"
+        f"<div class='{thumb_cls}' id='alet-thumb'>{thumb_img}</div>"
     )
 
 
@@ -478,94 +479,134 @@ if st.query_params.get("admin") == "1":
 st.markdown(
     """
     <style>
-    /* 顶部留白需盖过 Streamlit 顶栏（约 3.75rem / 60px，背景与页面同色但会盖住内容），
-       否则顶栏会把「头像缩小版 + Corleone 名称」的顶部裁掉。 */
-    .block-container { padding-top: 3.1rem; max-width: 780px; }
-    /* 语言切换按钮：蓝色底 */
+    /* ================= Corleone · 告解室 The Confessional（方向 B） ================= */
+    @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@400;500;600&display=swap');
+
+    :root {
+        --bg:#14110e; --surface:#1c1814; --surface-2:#221d18;
+        --ink:#ede6d8; --muted:#9a9080; --hair:#2a251f;
+        --conf:#6e8aae; --pride:#c8a24a; --neut:#7a7266;
+        --light:#d9a441; --brass:#c8a24a; --brass-dim:#8a6e33;
+        --serif:'Playfair Display', Georgia, 'Songti SC', 'Noto Serif SC', 'Times New Roman', serif;
+        --sans:'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+        --maxw: 760px;
+    }
+
+    /* ---- 全局底色 / 文字 / 字体（房间感晕影） ---- */
+    html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMainBlockContainer"] {
+        background-color: var(--bg) !important;
+        color: var(--ink);
+    }
+    html, body, .stApp { font-family: var(--sans); }
+    .stApp::before {
+        content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+        background:
+            radial-gradient(120% 90% at 50% 8%, rgba(217,164,65,.06) 0%, rgba(0,0,0,0) 42%),
+            radial-gradient(140% 120% at 50% 50%, rgba(0,0,0,0) 55%, rgba(0,0,0,.55) 100%);
+    }
+    /* 收起 Streamlit 自带头部工具条，让顶栏成为唯一头部 */
+    [data-testid="stHeader"], [data-testid="stToolbar"],
+    [data-testid="stAppDeployButton"], [data-testid="stMainMenu"] { display: none !important; }
+
+    .block-container, [data-testid="stMainBlockContainer"] {
+        max-width: var(--maxw) !important;
+        padding-top: 1.3rem !important;
+        padding-bottom: 2.4rem !important;
+    }
+    p, li, .stMarkdown { color: var(--ink); }
+
+    /* ---- 顶栏（常驻：sticky） ---- */
+    /* Streamlit 会在容器外再包一层 stLayoutWrapper；sticky 的约束块是"父元素"，
+       若只给内层容器加 sticky，父 wrapper 与它等高 → 没有可停留的行程，滚一下就消失。
+       因此把 sticky 放到外层 wrapper 上，它随主滚动区一路常驻。 */
+    [data-testid="stLayoutWrapper"]:has(> .st-key-alet_topbar) {
+        position: sticky; top: 0; z-index: 30;
+        background: var(--bg);
+    }
+    .st-key-alet_topbar {
+        background: var(--bg);
+        padding: .55rem 0 .6rem;
+        border-bottom: 1px solid var(--hair);
+    }
+    .alet-head { display: flex; align-items: center; gap: .7rem; }
+    .alet-headtext h2 {
+        margin: 0; padding: 0; font-family: var(--serif); font-weight: 600;
+        font-size: 1.45rem; line-height: 1; letter-spacing: .04em; color: var(--ink);
+    }
+    .alet-headtext a { display: none !important; }
+    /* 印章（替代原先的 ◇ 占位符） */
+    .alet-seal {
+        width: 42px; height: 42px; flex: 0 0 42px; border-radius: 50%;
+        display: flex; align-items: center; justify-content: center;
+        font-family: var(--serif); font-size: 1.3rem; font-weight: 700; color: var(--brass);
+        border: 1px solid var(--brass-dim);
+        background: radial-gradient(circle at 50% 35%, #2a2318 0%, #17130e 70%);
+        box-shadow: 0 0 0 3px rgba(200,162,74,.06), inset 0 0 10px rgba(0,0,0,.6);
+    }
+    .alet-thumb {
+        width: 42px; height: 42px; flex: 0 0 42px; border-radius: 50%; overflow: hidden;
+        border: 1px solid var(--brass-dim); background: #12100e;
+        opacity: 0; transform: scale(.7); display: none;
+        transition: opacity .5s ease, transform .5s ease;
+    }
+    .alet-thumb.on { display: block; opacity: 1; transform: scale(1); }
+    .alet-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .alet-head:has(.alet-thumb.on) .alet-seal { display: none; }
+
+    /* 语言切换 */
     .st-key-lang_toggle button {
-        background-color: #2f5d8a;
-        color: #ffffff;
-        border: none;
-        font-weight: 600;
+        background: transparent !important; color: var(--brass) !important;
+        border: 1px solid var(--brass-dim) !important; border-radius: 6px !important;
+        font-weight: 600 !important; font-size: .8rem !important; letter-spacing: .06em;
     }
-    .st-key-lang_toggle button:hover {
-        background-color: #274d72;
-        color: #ffffff;
-    }
+    .st-key-lang_toggle button:hover { background: rgba(200,162,74,.08) !important; }
+
     /* 身份标签 pill（按分支着色） */
     .identity-pill {
-        display: inline-block;
-        padding: 0.12rem 0.6rem;
-        border: 1px solid #cfd8e3;
-        border-radius: 999px;
-        color: #3f5872;
-        font-size: 0.8rem;
-        letter-spacing: 0.02em;
+        display: inline-block; margin-top: .45rem;
+        padding: .1rem .6rem; border: 1px solid var(--hair); border-radius: 4px;
+        color: var(--muted); font-size: .72rem; letter-spacing: .1em; text-transform: uppercase;
     }
-    .identity-pill.confession { border-color: #7c93ad; color: #3f5872; }
-    .identity-pill.pride { border-color: #d8c082; color: #8a6a1f; }
-    .identity-pill.neutral { border-color: #cfd8e3; color: #6b7a8d; }
-    /* 每条回复的轻量分支色标 */
-    .accent { height: 3px; width: 56px; border-radius: 3px; margin: 0 0 0.5rem 0; }
-    .accent.confession { background: #3f5872; }
-    .accent.pride { background: #b8892b; }
-    .accent.neutral { background: #c9d2dc; }
-    /* 示例卡按钮的轻微分支配色 */
-    .st-key-ex_c0 button, .st-key-ex_c1 button, .st-key-ex_c2 button {
-        border-color: #7c93ad; color: #3f5872;
-    }
-    .st-key-ex_p0 button, .st-key-ex_p1 button, .st-key-ex_p2 button {
-        border-color: #d8c082; color: #8a6a1f;
-    }
-    .examples-title { color: #6b7a8d; font-size: 0.85rem; margin: 0.2rem 0 0.4rem 0; }
-    .empty-hint { color: #8a94a3; font-size: 0.9rem; margin: 0.1rem 0 1rem 0; }
-    .footer-note {
-        color: #8a94a3; font-size: 0.75rem; line-height: 1.5;
-        margin-top: 0.5rem;
-    }
+    .identity-pill.confession { border-color: var(--conf); color: var(--conf); }
+    .identity-pill.pride { border-color: var(--pride); color: var(--pride); }
+    .identity-pill.neutral { border-color: var(--hair); color: var(--muted); }
+
+    [data-testid="stCaptionContainer"] { color: var(--muted) !important; }
+    [data-testid="stCaptionContainer"] p { font-size: .84rem; }
+
     /* 解锁徽章 */
     .invite-badge {
-        display: inline-block;
-        margin-top: 0.3rem;
-        padding: 0.12rem 0.55rem;
-        background: #eaf5ea;
-        border: 1px solid #8ec39a;
-        color: #2f6b3a;
-        border-radius: 999px;
-        font-size: 0.78rem;
-        font-weight: 600;
+        display: inline-block; margin-top: .5rem;
+        padding: .14rem .6rem; border-radius: 999px;
+        border: 1px solid var(--brass-dim); color: var(--brass); font-size: .74rem;
     }
-    /* 消息流内的紧凑邀请码框 */
-    .inline-invite {
-        margin-top: 0.4rem;
-    }
-    /* ---------- 人格具象化：Hero 大图 / 角落小像 / 收起动画 ---------- */
-    .alet-head { display: flex; align-items: center; gap: .7rem; }
-    .alet-headtext h2 { margin: 0; padding: 0; font-size: 1.6rem; font-weight: 700; }
-    .alet-thumb {
-        width: 44px; height: 44px; border-radius: 50%; overflow: hidden; flex: 0 0 44px;
-        border: 1px solid #e2ddd6; background: #12100e;
-        opacity: 0; transition: opacity .5s ease;
-    }
-    .alet-thumb.on { opacity: 1; }
-    .alet-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .alet-hero { margin: 1.4rem 0 .2rem; }
+    .inline-invite { margin-top: .4rem; }
+
+    /* ---- Hero：一束光 ---- */
+    .alet-hero { margin: 1.8rem 0 .2rem; text-align: center; }
     .alet-hero-band {
-        background: radial-gradient(ellipse at 50% 42%, #1e1b17 0%, #12100e 68%);
-        border-radius: 18px;
-        padding: 1.1rem;
+        position: relative; padding: 1.6rem 1rem;
         display: flex; align-items: center; justify-content: center;
-        -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
-                mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
     }
+    .alet-hero-band::before {
+        content: ""; position: absolute; inset: -8% -6%;
+        background: radial-gradient(60% 60% at 50% 45%, rgba(217,164,65,.28) 0%, rgba(217,164,65,.07) 38%, rgba(0,0,0,0) 70%);
+        animation: aletBreathe 9s ease-in-out infinite;
+    }
+    @keyframes aletBreathe { 0%,100% { opacity: .85; } 50% { opacity: 1; } }
     .alet-hero-img {
-        max-height: 340px; max-width: 100%; width: auto; display: block; border-radius: 10px;
+        position: relative; z-index: 1;
+        max-height: 340px; max-width: 100%; width: auto; display: block;
+        border-radius: 6px; box-shadow: 0 24px 60px rgba(0,0,0,.7);
+        -webkit-mask-image: radial-gradient(120% 100% at 50% 50%, #000 62%, transparent 100%);
+                mask-image: radial-gradient(120% 100% at 50% 50%, #000 62%, transparent 100%);
     }
     .alet-tagline {
-        text-align: center; margin-top: 1rem;
-        font-family: Georgia, "Songti SC", "Noto Serif SC", serif;
-        font-size: 1.35rem; letter-spacing: .03em; color: #3a3632;
+        text-align: center; margin: 1rem auto 0; max-width: 30ch;
+        font-family: var(--serif); font-weight: 500;
+        font-size: 1.45rem; letter-spacing: .02em; color: var(--ink);
     }
+    .alet-tagline .lit { color: var(--brass); }
     /* JS 失败时的兜底：直接渐隐收起 */
     .alet-hero.fade-out { animation: aletHeroOut .8s ease .05s forwards; }
     @keyframes aletHeroOut {
@@ -581,69 +622,148 @@ st.markdown(
     }
     @media (prefers-reduced-motion: reduce) {
         .alet-flyer { transition: none !important; }
+        .alet-hero-band::before { animation: none !important; }
     }
-    /* 顶栏语言按钮：与标题顶部对齐（原先靠一行空行占位，手机上会出现大片留白） */
-    .st-key-lang_toggle { margin-top: 0.5rem; }
+
+    /* ---- 示例：编辑式列表（非卡片） ---- */
+    .examples-title {
+        color: var(--muted); font-size: .72rem; letter-spacing: .16em;
+        text-transform: uppercase; margin: .4rem 0 .2rem 0;
+    }
+    .empty-hint { color: var(--muted); font-size: .9rem; margin: .1rem 0 .6rem 0; }
+    .st-key-alet_examples [data-testid="stVerticalBlock"] { gap: 0 !important; }
+    [class*="st-key-ex_"] button {
+        width: 100% !important;
+        justify-content: flex-start !important;
+        background: transparent !important;
+        border: none !important;
+        border-bottom: 1px solid var(--hair) !important;
+        border-radius: 0 !important;
+        padding: .8rem .2rem !important;
+        color: var(--ink) !important;
+        font-weight: 400 !important;
+        text-align: left !important;
+        transition: background .18s ease, padding-left .18s ease;
+    }
+    [class*="st-key-ex_"] button:hover {
+        background: rgba(255,255,255,.03) !important;
+        padding-left: .55rem !important;
+    }
+    [class*="st-key-ex_"] button p {
+        text-align: left !important; margin: 0 !important; font-size: .92rem !important;
+    }
+    [class*="st-key-ex_"] button::before {
+        content: ""; flex: 0 0 3px; width: 3px; height: 18px; border-radius: 2px;
+        background: var(--neut); margin-right: .8rem;
+    }
+    [class*="st-key-ex_confession"] button::before { background: var(--conf); }
+    [class*="st-key-ex_pride"] button::before { background: var(--pride); }
+
+    /* ---- 对话流 ---- */
+    [data-testid="stChatMessage"] { background: transparent !important; gap: .8rem !important; }
+    [data-testid="stChatMessage"] [data-testid="stChatMessageContent"] { color: var(--ink) !important; }
+    [data-testid="stChatMessage"]:has([aria-label="Chat message from assistant"]) [data-testid="stChatMessageContent"] {
+        background: var(--surface) !important;
+        border: 1px solid var(--hair) !important;
+        border-radius: 10px !important;
+        padding: .9rem 1.05rem !important;
+    }
+    /* 头像：去 emoji，助手改印「C」 */
+    [data-testid="stChatMessage"] > div[aria-hidden="true"] {
+        width: 30px; height: 30px; flex: 0 0 30px; border-radius: 50%;
+        display: flex; align-items: center; justify-content: center; line-height: 1;
+        border: 1px solid var(--hair); background: var(--surface);
+        font-family: var(--serif); overflow: hidden;
+    }
+    [data-testid="stChatMessage"]:has([aria-label="Chat message from user"]) > div[aria-hidden="true"] {
+        font-size: .82rem;
+    }
+    [data-testid="stChatMessage"]:has([aria-label="Chat message from assistant"]) > div[aria-hidden="true"] {
+        border-color: var(--brass-dim); color: var(--brass); font-size: 0;
+    }
+    [data-testid="stChatMessage"]:has([aria-label="Chat message from assistant"]) > div[aria-hidden="true"]::after {
+        content: "C"; font-size: .85rem; font-weight: 700;
+    }
+
+    /* 每条回复的轻量分支色标 */
+    .accent { height: 3px; width: 52px; border-radius: 2px; margin: 0 0 .7rem 0; background: var(--conf); }
+    .accent.confession { background: var(--conf); }
+    .accent.pride { background: var(--pride); }
+    .accent.neutral { background: var(--neut); }
+
+    /* ---- 明细折叠 / 指标 ---- */
+    [data-testid="stExpander"] details { border: none !important; background: transparent !important; }
+    [data-testid="stExpander"] summary { color: var(--muted) !important; font-size: .84rem; }
+    [data-testid="stExpander"] summary:hover { color: var(--ink) !important; }
+    [data-testid="stExpander"] summary svg { color: var(--muted) !important; }
+    [data-testid="stMetric"] { background: transparent !important; }
+    [data-testid="stMetricLabel"] { color: var(--muted) !important; }
+    [data-testid="stMetricValue"] { color: var(--ink) !important; font-size: 1.15rem !important; }
+
+    /* ---- 输入控件 ---- */
+    [data-testid="stTextInputRootElement"] {
+        background: var(--surface) !important; border: 1px solid var(--hair) !important;
+        border-radius: 8px !important;
+    }
+    [data-testid="stTextInputRootElement"]:focus-within { border-color: var(--brass-dim) !important; }
+    [data-testid="stTextInputField"] input { color: var(--ink) !important; background: transparent !important; }
+    [data-testid="stTextInputField"] input::placeholder { color: var(--muted) !important; }
+    [data-testid="stBottom"] { background: transparent !important; }
+    [data-testid="stBottom"] > div { background: var(--bg) !important; }
+    [data-testid="stBottomBlockContainer"] { max-width: var(--maxw) !important; padding-bottom: 1.1rem !important; }
+    [data-testid="stChatInput"] {
+        background: var(--surface) !important; border: 1px solid var(--hair) !important;
+        border-radius: 10px !important;
+    }
+    [data-testid="stChatInput"]:focus-within { border-color: var(--brass-dim) !important; }
+    [data-testid="stChatInput"] textarea { color: var(--ink) !important; caret-color: var(--brass); }
+    [data-testid="stChatInput"] textarea::placeholder { color: var(--muted) !important; }
+    [data-testid="stChatInputSubmitButton"] { color: var(--brass) !important; }
+
+    /* ---- 提示 / 分隔 / 页脚 ---- */
+    [data-testid="stAlert"] {
+        background: rgba(200,162,74,.06) !important; color: #e6d9bf !important;
+        border: none !important; border-left: 2px solid var(--brass) !important;
+        border-radius: 0 8px 8px 0 !important;
+    }
+    [data-testid="stAlert"] svg { color: var(--brass) !important; }
+    hr, [data-testid="stDivider"] { border-color: var(--hair) !important; background: transparent !important; }
+    .footer-note { color: var(--muted); font-size: .75rem; line-height: 1.7; margin-top: .5rem; }
 
     /* ================= 手机端（<=640px）适配 ================= */
     @media (max-width: 640px) {
-        /* 0) 修复 iOS Safari 聚焦输入框时"自动放大整页"（导致横向滑动、内容被裁切）：
-              当 input/textarea 字号 < 16px 时 Safari 会强制放大，这里统一提到 16px。 */
+        /* 修复 iOS Safari 聚焦输入框时"自动放大整页"：字号统一提到 16px */
         input, textarea, select,
         [data-testid="stChatInputTextArea"],
-        [data-testid="stTextInputField"] {
-            font-size: 16px !important;
-        }
-        /* 1) 顶栏：标题与语言按钮保持同一行、不换行；按钮收窄到约两个字符宽，靠右上角 */
+        [data-testid="stTextInputField"] { font-size: 16px !important; }
+
+        /* 顶栏：标题与语言按钮保持同一行、不换行 */
         [data-testid="stHorizontalBlock"]:has(.st-key-lang_toggle) {
-            flex-wrap: nowrap !important;
-            align-items: flex-start;
-            gap: 0.35rem;
+            flex-wrap: nowrap !important; align-items: flex-start; gap: .35rem;
         }
         [data-testid="stHorizontalBlock"]:has(.st-key-lang_toggle) > [data-testid="stColumn"]:first-child {
-            flex: 1 1 auto !important;
-            width: auto !important;
-            min-width: 0 !important;
+            flex: 1 1 auto !important; width: auto !important; min-width: 0 !important;
         }
         [data-testid="stHorizontalBlock"]:has(.st-key-lang_toggle) > [data-testid="stColumn"]:last-child {
-            flex: 0 0 auto !important;
-            width: auto !important;
-            min-width: 0 !important;
+            flex: 0 0 auto !important; width: auto !important; min-width: 0 !important;
         }
-        .st-key-lang_toggle { margin-top: 0.15rem; }
         .st-key-lang_toggle button {
-            width: auto !important;
-            min-width: 2.6rem !important;
-            padding: 0.26rem 0.5rem !important;
-            font-size: 0.78rem !important;
-            line-height: 1.15 !important;
-            border-radius: 8px !important;
+            width: auto !important; min-width: 2.6rem !important;
+            padding: .26rem .5rem !important; font-size: .78rem !important;
+            line-height: 1.15 !important; border-radius: 8px !important;
         }
-        /* 顶栏元素整体略收，给正文腾空间 */
-        .alet-headtext h2 { font-size: 1.4rem; }
-        .alet-head { gap: 0.5rem; }
-        .alet-thumb { width: 34px; height: 34px; flex: 0 0 34px; }
+        .alet-headtext h2 { font-size: 1.3rem; }
+        .alet-head { gap: .55rem; }
+        .alet-seal, .alet-thumb { width: 36px; height: 36px; flex-basis: 36px; }
+        .alet-seal { font-size: 1.15rem; }
 
-        /* 2) Hero：整屏垂直居中；图片完整展示（等比缩放、不裁切）
-           高度扣掉顶栏与底部输入条后，让「图 + 开场白」落在手机屏正中。 */
-        .alet-hero {
-            min-height: calc(100svh - 23.1rem);
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            margin: 0.2rem 0 0 0;
-        }
-        .alet-hero-band { width: 100%; }
-        .alet-hero-img { max-height: 40svh; max-width: 86vw; }
-        .alet-tagline { font-size: 1.15rem; margin-top: 0.9rem; }
+        .alet-hero { margin-top: 1.2rem; }
+        .alet-hero-img { max-height: 38svh; max-width: 88vw; }
+        .alet-tagline { font-size: 1.2rem; }
     }
-
-    /* 矮屏（如 iPhone SE 667px）进一步压缩：底部输入条更占位，避免与图片/开场白重叠 */
     @media (max-width: 640px) and (max-height: 760px) {
-        .alet-hero { min-height: calc(100svh - 25.6rem); }
         .alet-hero-img { max-height: 30svh; }
-        .alet-tagline { font-size: 1.05rem; margin-top: 0.7rem; }
+        .alet-tagline { font-size: 1.05rem; }
     }
     </style>
     """,
@@ -679,42 +799,43 @@ def handle_invite(code: str) -> None:
 # --------------------------------------------------------------------------- #
 # 顶栏：左标题 + 右语言切换；下方右侧：不显眼的邀请码入口
 # --------------------------------------------------------------------------- #
-left, right = st.columns([5, 1], vertical_alignment="top")
-with left:
-    st.markdown(
-        f"<div class='alet-head'>{thumb_html(st.session_state.hero_done)}"
-        f"<div class='alet-headtext'><h2>{t['title']}</h2></div></div>",
-        unsafe_allow_html=True,
-    )
-    last_identity = next(
-        (m.get("identity") for m in reversed(st.session_state.messages) if m["role"] == "assistant"),
-        "Corleone",
-    )
-    last_branch = next(
-        (
-            m.get("branch")
-            for m in reversed(st.session_state.messages)
-            if m["role"] == "assistant" and m.get("branch")
-        ),
-        None,
-    )
-    pill_cls = f" {last_branch}" if last_branch else ""
-    pill_slot = st.empty()
-    pill_slot.markdown(
-        f"<span class='identity-pill{pill_cls}'>◇ {last_identity}</span>",
-        unsafe_allow_html=True,
-    )
-    st.caption(t["subtitle"])
-    # 解锁后显示常驻徽章，让用户感知到额度提升
-    if st.session_state.invited:
+with st.container(key="alet_topbar"):
+    left, right = st.columns([5, 1], vertical_alignment="top")
+    with left:
         st.markdown(
-            f"<span class='invite-badge'>🔓 {t['unlocked_badge']}</span>",
+            f"<div class='alet-head'>{thumb_html(st.session_state.hero_done)}"
+            f"<div class='alet-headtext'><h2>{t['title']}</h2></div></div>",
             unsafe_allow_html=True,
         )
-with right:
-    if st.button(t["toggle"], key="lang_toggle", use_container_width=True):
-        st.session_state.lang = "zh" if st.session_state.lang == "en" else "en"
-        st.rerun()
+        last_identity = next(
+            (m.get("identity") for m in reversed(st.session_state.messages) if m["role"] == "assistant"),
+            "Corleone",
+        )
+        last_branch = next(
+            (
+                m.get("branch")
+                for m in reversed(st.session_state.messages)
+                if m["role"] == "assistant" and m.get("branch")
+            ),
+            None,
+        )
+        pill_cls = f" {last_branch}" if last_branch else ""
+        pill_slot = st.empty()
+        pill_slot.markdown(
+            f"<span class='identity-pill{pill_cls}'>{last_identity}</span>",
+            unsafe_allow_html=True,
+        )
+        st.caption(t["subtitle"])
+        # 解锁后显示常驻徽章，让用户感知到额度提升
+        if st.session_state.invited:
+            st.markdown(
+                f"<span class='invite-badge'>🔓 {t['unlocked_badge']}</span>",
+                unsafe_allow_html=True,
+            )
+    with right:
+        if st.button(t["toggle"], key="lang_toggle", use_container_width=True):
+            st.session_state.lang = "zh" if st.session_state.lang == "en" else "en"
+            st.rerun()
 
 # 人格具象化：Hero 开场大图（空对话时）
 # - 空对话：渲染静态大图
@@ -778,18 +899,19 @@ def render_message(m: dict, t: dict[str, str], idx: int = 0) -> None:
                 render_emotion(m["emotion"], t)
 
 
-# 空状态：示例卡 + 引导语
+# 空状态：示例（单列编辑式列表）+ 引导语
 if not st.session_state.messages:
     st.markdown(f"<div class='empty-hint'>{t['empty_hint']}</div>", unsafe_allow_html=True)
     st.markdown(f"<div class='examples-title'>{t['examples_title']}</div>", unsafe_allow_html=True)
-    ex_left, ex_right = st.columns(2)
-    for col, kind, prefix in ((ex_left, "confession", "ex_c"), (ex_right, "pride", "ex_p")):
-        with col:
-            for i, (branch, zh, en) in enumerate([e for e in EXAMPLES if e[0] == kind]):
-                label = zh if st.session_state.lang == "zh" else en
-                if st.button(label, key=f"{prefix}{i}", use_container_width=True):
-                    st.session_state.queued_prompt = label
-                    st.rerun()
+    with st.container(key="alet_examples"):
+        _seen: dict[str, int] = {}
+        for branch, zh, en in EXAMPLES:
+            n = _seen.get(branch, 0)
+            _seen[branch] = n + 1
+            label = zh if st.session_state.lang == "zh" else en
+            if st.button(label, key=f"ex_{branch}{n}", use_container_width=True):
+                st.session_state.queued_prompt = label
+                st.rerun()
 
 for i, m in enumerate(st.session_state.messages):
     render_message(m, t, i)
@@ -870,7 +992,7 @@ if user_text:
                 )
                 box.markdown(data["reply"])
                 pill_slot.markdown(
-                    f"<span class='identity-pill {data['branch']}'>◇ {data['identity']}</span>",
+                    f"<span class='identity-pill {data['branch']}'>{data['identity']}</span>",
                     unsafe_allow_html=True,
                 )
                 with st.expander(t["details"]):
