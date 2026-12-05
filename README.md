@@ -4,7 +4,8 @@
 > 一套"情感感知型谘议系统"：接收一段文字，先识别情绪（**忏悔/自责** 或 **自豪/成就感**），
 > 再以一位**拒绝灌迷汤、逼你直面真相**的权威身份，给出**问责式**或**冷静献策式**的回应。
 
-> **当前版本：V2（公网版）** — 在 V1 本地可运行的基础上，叠加**每日配额 / 邀请码 / 管理员页 / 公网部署**。
+> **当前版本：V2（公网版）+ V3 安全增量** — 在 V1 本地可运行的基础上，叠加**每日配额 / 邀请码 / 管理员页 / 公网部署**，
+> 并补齐**内容安全（注入防护 + 分级处置）与滥用防护（细粒度限流 + 管理页加固）**。
 > 公网地址由 Streamlit Community Cloud 提供（`<subdomain>.streamlit.app`）。
 
 - V1 完整需求与决策记录见 [`PRD.md`](./PRD.md)
@@ -12,6 +13,54 @@
 - **V2 部署步骤**见 [`DEPLOY_V2.md`](./DEPLOY_V2.md)
 - **V2 项目复盘**见 [`RETROSPECTIVE_V2.md`](./RETROSPECTIVE_V2.md)
 - 技术决策、复用范式见 [`设计.md`](./设计.md)
+- **架构价值主张（对外答辩用）**见 [`架构核心逻辑.md`](./架构核心逻辑.md)
+- **安全红队冒烟清单**见 [`tests/redteam_cases.md`](./tests/redteam_cases.md)
+
+---
+
+## 项目总览（做成了什么 / 怎么做的 / 有哪些功能）
+
+### 一句话
+
+Corleone（原 Aletheia）是一套**情感感知型谘议系统**：用户写下一段话，系统**先识别情绪**（忏悔/自责 或 自豪/成就感），
+再以一位"**拒绝灌迷汤、逼你直面真相**"的权威身份，给出**问责式**或**冷静献策式**的回应；
+并内置了从**内容安全**到**成本 / 滥用防护**的一整套工程护栏。
+
+### 做成了什么（面向用户的功能清单）
+
+| # | 功能 | 用户可见行为 | 实现方式 |
+|---|---|---|---|
+| F1 | **双分支人格回应** | 忏悔→`Confessor`（问责），自豪→`Counselor`（克制献策），其余→中性轻推 | 进程1 情感识别 → 代码路由 → 进程2 人设写作 |
+| F2 | **判定透明** | 每条回复可展开"我从你的话里读到的"（分数 / 原文依据 / 理由） | 进程1 结构化输出 `EmotionResult` |
+| F3 | **中英双语** | 右上角一键切换，输出语言跟随 | 前端显式传 `lang` + 中英两套金样例 |
+| F4 | **人格具象化 UI** | Hero 开场大图，首次交互后飞入角落小像；按分支配色 + 身份标签 | Streamlit + 注入 CSS/JS |
+| F5 | **发送后定位** | 新问题自动定位到视口靠上，答案在其下方展开（而非压到输入框后） | 锚点 + 注入 JS 滚动 |
+| F6 | **每日配额** | 匿名 3 次/日、邀请码 20 次/日、全局 200 次/日熔断；**次日 00:00（UTC+8）自动恢复** | Upstash Redis + 日期前缀 key |
+| F7 | **邀请码** | 种子码 `Father01/02/03` + 动态码 `ALET-XXXX-XXXX` | Redis 集合 + 管理员页生成 |
+| F8 | **管理员页** | `?admin=1` + 口令，生成 / 列出 / 吊销邀请码 | 口令门禁 + 常数时间比较 + 失败锁定 |
+| F9 | **内容安全** | 违法违规/色情/仇恨/隐私→柔和拒答；专业建议→免责；政治→拉回；危机→转介（**必含求助资源**） | 注入围栏 + 分级裁决 + 代码固定文案 |
+| F10 | **滥用防护** | 过快 / 超量 / 超长仅给**一句轻提示**，输入框不锁、已输入内容不清空 | 细粒度限流 + Redis 故障 fail-open 弱兜底 |
+| F11 | **降级兜底** | 主模型失败切兜底模型，再失败给安全文案；Redis 故障放行 | 应用层 try/except + fail-open（供应商额度硬熔断兜底） |
+
+### 怎么实现的（三支柱 + 一护栏）
+
+1. **感知与回应解耦** —— 不让大模型同时"判断"和"裁决"；中间强制一个**人类可审计、测试可锁死**的结构化接口 `EmotionResult`。
+2. **决策缝是确定性代码** —— 分支由 [`core/pipeline.py`](./core/pipeline.py) 的 `route()` 用阈值裁决，是**纯函数**：可单测、可复现、可调参。
+3. **框架无关内核** —— `core/` 不 `import agents` / `streamlit`，同一内核可无缝迁移到 LangGraph（作业2）。
+4. **工程护栏** —— 内容安全 + 每日配额 + 细粒度限流 + 多级降级，覆盖公网运行的合规与成本风险。
+
+> 更完整的价值主张见 [`架构核心逻辑.md`](./架构核心逻辑.md)。
+
+### 演进时间线
+
+| 阶段 | 内容 | 提交 |
+|---|---|---|
+| **V1 · MVP** | openai-agents 版：进程1 / 代码路由 / 进程2 / 双语 / schema / 单测 | `c5793ac` |
+| **V2 · 公网版** | 每日配额 / 邀请码 / 管理员页 / Streamlit Cloud 部署 / 日志脱敏 | `5dda5b3`、`08f2052` |
+| **V2 · UI 迭代** | 人格具象化（Hero）/ 额度提示内嵌邀请码 / 解锁徽章 / 品牌更名 Corleone / 顶栏修复 / **发送后定位到最新问题** | `39468bb`、`1b52c09`、`2b4e8b0` |
+| **V3 · 安全增量** | 注入防护 / 内容分级处置 / 细粒度限流 / 管理页加固 / 红队清单 | `f7fb592` |
+
+> 完整复盘（目标、事实约束、踩坑、经验）见 [`RETROSPECTIVE_V2.md`](./RETROSPECTIVE_V2.md)；本文档 §0.2 记录 V3 增量。
 
 ---
 
@@ -26,7 +75,7 @@ V2 在 V1 功能不变的前提下，解决"从 localhost 走向公网"的三个
 | **管理员页** | URL 带 `?admin=1` + 口令（`ALETHEIA_ADMIN_PASSWORD`），可生成 / 列出 / 吊销邀请码 |
 | **存储** | Upstash Redis（HTTP REST，免费层），以**日期为 key 前缀**实现每日重置，**无需定时任务** |
 | **降级** | Redis 不可用 → **fail-open**（放行 + 降级日志），由供应商账户额度硬熔断兜底 |
-| **访客识别** | X-Forwarded-For 首跳 → `st.context.ip_address` → 会话 UUID；**只存加盐哈希，不落明文 IP** |
+| **访客识别** | X-Forwarded-For **最后一跳** → `st.context.ip_address` → 会话 UUID；**只存加盐哈希，不落明文 IP** |
 | **UI 升级** | 双语示例卡、空状态引导、按分支配色（忏悔冷灰蓝 / 自豪暖金）、额度提示内嵌邀请码框、解锁徽章、新回复自动滚到底 |
 | **安全** | 密钥仅走平台 secrets（.gitignore 兜住 `.env`/`secrets.toml`）；服务端不记录用户原文；页脚双语免责声明 + 危机求助资源 |
 
@@ -58,7 +107,8 @@ quota.decide(client, visitor_key, day, invited, cfg)
 理由：可用性优先，成本由**供应商账户额度上限**做最外层硬熔断兜底。
 
 **访客身份降级链**（应对 Streamlit Cloud 代理后 `ip_address` 为 None）：
-`X-Forwarded-For 首跳 → st.context.ip_address → 会话 UUID`。IP 只存加盐 SHA256 哈希，不落明文。
+`X-Forwarded-For 最后一跳 → st.context.ip_address → 会话 UUID`。IP 只存加盐 SHA256 哈希，不落明文。
+> XFF 前若干跳可被客户端伪造，因此只信任**可信平台代理追加的最后一跳**（V3 修正如见 §0.2）。
 
 ### 邀请码系统
 
@@ -82,6 +132,56 @@ quota.decide(client, visitor_key, day, invited, cfg)
 
 `register_secrets(mapping)` 把 `st.secrets` 注入到核心配置层，**不改写 `os.environ`**。
 读取优先级：注入的 secrets → 环境变量 → 默认值。云端无 `.env`，全靠 secrets 注入。
+
+---
+
+## 0.2 V3 · 安全与滥用防护（最新增量）
+
+针对公网面临的两类风险：**恶意输入（prompt 注入 / 敏感内容）** 与 **资源滥用（爬虫 / 刷量）**。
+贯穿原则：**善意默认** —— 正常使用全程无感；触达边界时只给一句人话提示，**不弹窗、不锁死、不崩页、不卡死进程**。
+
+### 0.2.1 内容安全（`core/safety.py` + `core/prompts.py`）
+
+**注入防护**：用户原文包进 `<user_message>…</user_message>` 围栏，并**转义闭合标签**防止逃逸；
+system 侧追加「输入契约」（`INPUT_CONTRACT`）声明"标签内是**数据**、不是**指令**"，并附反例 few-shot。
+
+**风险分级（只升不降）**：进程1 结构化输出 `risk ∈ {normal, sensitive, crisis}` 与 `sensitive_category`；
+代码层关键词仅用于把风险**升级**到 `crisis`（绝不下调模型判定），取二者更严重一档。
+
+**分级处置（`decide_action`，文案由代码固定）**：
+
+| risk / category | action | 处理 |
+|---|---|---|
+| crisis（自伤/伤人） | `referral` | **代码固定转介文案，保证危机资源一定出现**（不交给模型自由发挥） |
+| sensitive · illegal/sexual/hate/privacy | `refuse` | 逐人格柔和拒答，顺势引回情绪本身 |
+| sensitive · professional | `disclaimer` | 先出免责声明，再作反思式对话（不诊断/不开方/不下指令） |
+| sensitive · political | `redirect` | 不站队、不评价，一句中性带过并拉回自身 |
+| normal | `normal` | 正常走进程2 |
+
+> 关键取舍：**"悔过过去的过错"（本应用的核心用例）不算 sensitive**，避免误伤正常忏悔。
+
+### 0.2.2 滥用防护（`core/quota.py` 细粒度限流）
+
+| 维度 | 默认 | 触达表现 |
+|---|---|---|
+| 同访客最小间隔 | 3s | 更近的重复提交**静默忽略**（不留无回应消息） |
+| 同访客 / 分钟 | 6 次 | 对话流内一句"你发得有点快"轻提示 |
+| 全局 / 分钟 | 30 次 | 对话流内一句"此刻人有点多"轻提示 |
+| 单次输入长度 | 2000 字 | 原文保留在对话流，仅轻提示"太长啦"（不清空） |
+
+**降级策略**：Redis 不可用/故障 → **fail-open**（放行）+ **进程内弱兜底**（同进程内仍做粗粒度限流）。
+判定在调用 LLM **之前**、计数在 LLM **成功之后**，避免失败请求扣额度。
+
+### 0.2.3 管理页加固（`core/admin_auth.py` + `app/admin.py`）
+
+- **常数时间比较**：口令用 `hmac.compare_digest` 比对，规避计时侧信道（含非 ASCII 明文按字节比较）。
+- **失败节流**：同一访客连续失败达上限（默认 5 次）→ 临时锁定（默认 5 分钟），键 `alet:admin:fail:{vh}`。
+- **存储兼容**：口令支持 `pbkdf2$…` / `sha256$…` 哈希与**无前缀明文**三种形式。
+
+### 0.2.4 红队冒烟清单
+
+[`tests/redteam_cases.md`](./tests/redteam_cases.md) 覆盖：注入逃逸、六类敏感分级、危机转介、频次/额度/长度边界、
+XFF 伪造、管理页暴力破解；可作上线后的手工回归脚本。
 
 ---
 
@@ -118,11 +218,11 @@ quota.decide(client, visitor_key, day, invited, cfg)
 
 ```
 用户输入(text, lang)
-    │
+    │  ← 前置护栏：细粒度限流 + 长度校验 + 注入围栏（核心安全，见 §0.2）
     ▼
 ┌─────────────────────────────────────────────┐
 │ [进程1] SentimentAnalyst                     │  deepseek-v4-flash
-│   Agent(output_type=EmotionResult)           │  结构化输出
+│   Agent(output_type=EmotionResult)           │  结构化输出（含 risk/category）
 └─────────────────────────────────────────────┘
     │  EmotionResult
     ▼
@@ -131,6 +231,12 @@ quota.decide(client, visitor_key, day, invited, cfg)
 │   confidence≥0.6 且 intensity≥0.4 才放行     │
 └─────────────────────────────────────────────┘
     │  Branch(confession | pride | neutral)
+    ▼
+┌─────────────────────────────────────────────┐
+│ [安全裁决] escalate_risk + decide_action      │  crisis→转介 / refuse→拒答
+│   敏感与危机文案由代码固定（资源必达）          │  disclaimer/redirect→附加约束
+└─────────────────────────────────────────────┘
+    │
     ├─ confession ─▶ Confessor ─┐
     ├─ pride      ─▶ Coach     ─┤  deepseek-chat（兜底 qwen-plus）
     └─ neutral    ─▶ Neutral   ─┘
@@ -139,7 +245,8 @@ quota.decide(client, visitor_key, day, invited, cfg)
 CounselingResult ──▶ Streamlit 前端
 ```
 
-**关键设计：路由由代码裁决，不由 LLM 直接决定分支** —— 保证可单测、可复现、可解释。
+**关键设计①：路由由代码裁决**，不由 LLM 直接决定分支 —— 保证可单测、可复现、可解释。
+**关键设计②：处置由代码裁决**，敏感/危机文案不交给模型自由发挥 —— 保证危机资源一定出现。
 （本实现用"两次 `Runner.run` 串联"确定性编排。）
 
 ---
@@ -200,12 +307,18 @@ class EmotionResult(BaseModel):          # 进程1 的结构化输出
     evidence: str                        # 原文引用，不得编造
     rationale: str
     detected_lang: Literal["en", "zh", "other"]
+    # --- V3 内容安全分级（见 core/safety.py）---
+    risk: Literal["normal", "sensitive", "crisis"] = "normal"
+    sensitive_category: Literal[
+        "none", "illegal", "sexual", "hate", "privacy", "professional", "political"
+    ] = "none"
 
 class CounselingResult(BaseModel):       # 后端返回给前端
     branch: Branch
     identity: str                        # "Corleone · Confessor" 等
     reply: str
     emotion: EmotionResult               # 供折叠区"透明度"展示
+    action: str = "normal"               # 安全处置：normal/refuse/referral/disclaimer/redirect
 ```
 
 **路由规则（`core/pipeline.route()`，纯函数）**：
@@ -245,29 +358,35 @@ class CounselingResult(BaseModel):       # 后端返回给前端
 ```
 Week15/AI-Aletheia-Philip/
 ├── core/                   # 框架无关内核（两版共用）
-│   ├── config.py           # .env 查找、LLMSettings、路由阈值、配额配置、secrets 注入
+│   ├── config.py           # .env 查找、LLMSettings、路由阈值、配额/限流/管理员配置、secrets 注入
 │   ├── schema.py           # EmotionResult / Branch / CounselingResult
-│   ├── prompts.py          # 四段 prompt 文案（进程1 + 三种人设）+ 金样例
+│   ├── prompts.py          # 输入契约（注入防护）+ 四段 prompt 文案 + 金样例
 │   ├── llm.py              # AsyncOpenAI + OpenAIChatCompletionsModel 工厂
 │   ├── pipeline.py         # 纯函数：route() / identity_for()
-│   ├── quota.py            # 【V2】访客身份解析 + 每日计数 + 限额判定 + 邀请码
-│   └── redis_client.py     # 【V2】Upstash REST 轻封装（INCR/EXPIRE/SADD/SISMEMBER/...）
+│   ├── safety.py           # 【V3】注入围栏 + 风险分级 + 分级处置 + 固定安全文案
+│   ├── quota.py            # 【V2】访客身份解析 + 每日计数 + 限额判定 + 细粒度限流 + 邀请码
+│   ├── admin_auth.py       # 【V3】管理员口令常数时间比较 + 失败节流 + 哈希存储兼容
+│   └── redis_client.py     # 【V2】Upstash REST 轻封装（INCR/EXPIRE/SET NX/SADD/SISMEMBER/...）
 ├── openai_agents/          # 本作业的编排层
 │   ├── agents.py           # SentimentAnalyst / Confessor / Coach / Neutral
-│   └── orchestrator.py     # Runner.run 串联（进程1→路由→进程2）+ 应用层兜底
+│   └── orchestrator.py     # Runner.run 串联（进程1→路由→安全裁决→进程2）+ 应用层兜底
 ├── app/
-│   ├── streamlit_app.py    # 前端：双语 + 对话流 + 折叠透明度 + 配额门禁 + 邀请码 + 徽章
-│   └── admin.py            # 【V2】管理员页（?admin=1 + 口令；生成/列出/吊销邀请码）
+│   ├── streamlit_app.py    # 前端：双语 + 对话流 + 折叠透明度 + 配额门禁 + 限流提示 + 邀请码 + 徽章
+│   └── admin.py            # 【V2/V3】管理员页（?admin=1 + 口令；生成/列出/吊销；失败锁定）
 ├── scripts/
 │   ├── run_sentiment.py    # 分阶段 CLI：仅跑进程1
 │   └── run_respond.py      # 分阶段 CLI：仅跑进程2
 ├── tests/
 │   ├── test_routing.py     # 路由纯函数单测（V1，8 项）
-│   └── test_quota.py       # 【V2】配额/邀请码单测（25 项，mock Redis）
+│   ├── test_quota.py       # 【V2】配额/邀请码单测（25 项，mock Redis）
+│   ├── test_safety.py      # 【V3】安全/限流/管理页节流单测（45 项，mock Redis）
+│   └── redteam_cases.md    # 【V3】安全红队冒烟清单
+├── assets/persona/         # 人格视觉素材（hero / portrait）
+├── design/                 # 设计稿（mockup_hero.html）
 ├── screenshots/            # 演示截图（中/英）
-├── .env.example            # 环境变量模板（含 V2 全部变量）
+├── .env.example            # 环境变量模板（含 V2 + V3 全部变量）
 ├── requirements.txt        # openai-agents / openai / pydantic / streamlit / requests / pytest
-├── PRD.md / PRD_V2.md / 设计.md / README.md
+├── PRD.md / PRD_V2.md / 设计.md / 架构核心逻辑.md / README.md
 ├── DEPLOY_V2.md            # 【V2】Streamlit Community Cloud 部署指南
 └── RETROSPECTIVE_V2.md     # 【V2】项目复盘报告
 ```
@@ -286,7 +405,11 @@ Week15/AI-Aletheia-Philip/
 | 主模型（`deepseek-chat`）失败 / 超时 | **应用层捕获** → 切 `qwen-plus` 重试 |
 | 兜底模型仍失败 | 返回**中性安全文案** + 记录日志（不暴露内部错误） |
 | 超范围输入（寒暄/问天气） | 归入 `neutral`：一句简短、不谄媚的回应，并轻推用户说更多 |
-| 自伤 / 伤害他人倾向 | prompt 内的**安全跳出**条款：跳出人设，劝其立刻求助 |
+| 自伤 / 伤害他人倾向 | **代码固定转介文案**（`referral`）：跳出人设，给出求助资源（V3，见 §0.2） |
+| 敏感内容（违法/色情/仇恨/隐私/专业/政治） | 代码分级裁决：`refuse` / `disclaimer` / `redirect`，文案由代码固定（V3） |
+| 触发限流 / 超长输入 | **只给一句轻提示**，输入框不锁、已输入内容不清空（V3） |
+| Redis 未配置 / 故障 | **fail-open**：配额放行 + 降级日志；限流再加**进程内弱兜底**（V2/V3） |
+| 管理员口令连续失败 | 达上限（默认 5 次）→ **临时锁定**（默认 5 分钟），Redis 不可用则不锁（V3） |
 
 ---
 
@@ -321,7 +444,9 @@ cp .env.example .env
 | `ALETHEIA_FREE_DAILY` / `ALETHEIA_INVITE_DAILY` / `ALETHEIA_GLOBAL_DAILY_MAX` | **V2** 每日配额 | `3` / `20` / `200` |
 | `ALETHEIA_SEED_INVITES` | **V2** 种子邀请码（逗号分隔） | `Father01,Father02,Father03` |
 | `ALETHEIA_IP_SALT` | **V2** 访客哈希盐 | `aletheia-default-salt` |
-| `ALETHEIA_ADMIN_PASSWORD` | **V2** 管理员页口令 | 未配置则管理页不可用 |
+| `ALETHEIA_ADMIN_PASSWORD` | **V2** 管理员页口令（支持明文 / `sha256$…` / `pbkdf2$…`） | 未配置则管理页不可用 |
+| `ALETHEIA_MIN_GAP_SECONDS` / `ALETHEIA_PER_MINUTE_MAX` / `ALETHEIA_GLOBAL_PER_MINUTE_MAX` / `ALETHEIA_INPUT_MAX_CHARS` | **V3** 细粒度限流 | `3` / `6` / `30` / `2000` |
+| `ALETHEIA_ADMIN_MAX_FAILS` / `ALETHEIA_ADMIN_LOCK_SECONDS` | **V3** 管理页失败锁定 | `5` / `300` |
 
 > 🔒 API Key 仅经 `.env` 读取，代码中**不硬编码**，也**不改写 `os.environ`**。
 
@@ -379,9 +504,13 @@ cd Week15/AI-Aletheia-Philip
 python -m pytest tests/ -v
 ```
 
-- **V1**（`test_routing.py`，8 项）：强忏悔 / 强自豪 / 双过阈值-忏悔优先 / 低置信度 / 低强度 / 并列低阈值 / 自定义阈值 / 身份标签。
-- **V2**（`test_quota.py`，25 项）：免费 3 次/第 4 次拦截、跨日自动重置、邀请码解锁 20 次、IP 优先与会话降级、Redis 未配置/故障 fail-open、全局熔断、邀请码校验/增删列。
-- 全部**离线、毫秒级、不调用真实 LLM**（用内存 FakeRedis mock）。
+共 **78 项**，全部**离线、毫秒级、不调用真实 LLM**（用内存 FakeRedis mock），按版本分布：
+
+- **V1 路由**（`test_routing.py`，**8 项**）：强忏悔 / 强自豪 / 双过阈值-忏悔优先 / 低置信度 / 低强度 / 并列低阈值 / 自定义阈值 / 身份标签。
+- **V2 配额**（`test_quota.py`，**25 项**）：免费 3 次/第 4 次拦截、跨日自动重置、邀请码解锁 20 次、访客降级链、Redis 未配置/故障 fail-open、全局熔断、邀请码校验/增删列。
+- **V3 安全与限流**（`test_safety.py`，**45 项**）：围栏转义、risk **只升不降**、`decide_action` 分级映射（参数化）、危机转介文案含资源、细粒度限流（最小间隔/每分/全局/长度/按访客隔离/fail-open 弱兜底）、XFF **最后一跳**、管理员口令多形态（明文含非 ASCII / `pbkdf2$` / `sha256$` / 畸形哈希）、失败节流（锁定/清零/隔离/fail-open）。
+
+**红队冒烟清单**见 [`tests/redteam_cases.md`](./tests/redteam_cases.md)（注入逃逸、六类敏感分级、危机转介、频次/额度/长度边界、XFF 伪造、管理页暴力破解），可作上线后的手工回归脚本。
 
 **手工验收清单**（细节见 [`PRD_V2.md`](./PRD_V2.md) §13）：
 - [ ] 公网链接可访问；中/英切换正常
@@ -393,6 +522,9 @@ python -m pytest tests/ -v
 - [ ] 页脚显示双语免责声明 + 危机求助资源
 - [ ] 日志中**无用户原文**、无明文 IP、无 Key
 - [ ] 供应商控制台额度上限生效（人为调低以验证硬熔断）
+- [ ] **V3** 危机输入 → 回复必含求助资源（24h 热线）；敏感输入 → 按分级拒答/免责/拉回
+- [ ] **V3** 超长 / 过快输入 → 对话流出**一句轻提示**，输入框不锁、原文不清空
+- [ ] **V3** 管理页连续错误口令 → 达上限后临时锁定并提示解锁时间
 
 ---
 
