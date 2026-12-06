@@ -15,6 +15,7 @@
 - **V2 项目复盘**见 [`RETROSPECTIVE_V2.md`](./RETROSPECTIVE_V2.md)
 - 技术决策、复用范式、**UI 设计规范（告解室方向 B）**见 [`设计.md`](./设计.md)（§4）
 - **架构价值主张（对外答辩用）**见 [`架构核心逻辑.md`](./架构核心逻辑.md)
+- **版本迭代记录（V1→V3.1）**见 [`CHANGELOG.md`](./CHANGELOG.md)
 - **安全红队冒烟清单**见 [`tests/redteam_cases.md`](./tests/redteam_cases.md)
 
 ---
@@ -437,7 +438,7 @@ Week15/AI-Aletheia-Philip/
 ├── screenshots/            # 演示截图（中/英）
 ├── .env.example            # 环境变量模板（含 V2 + V3 全部变量）
 ├── requirements.txt        # openai-agents / openai / pydantic / streamlit / requests / pytest
-├── PRD.md / PRD_V2.md / 设计.md / 架构核心逻辑.md / README.md
+├── PRD.md / PRD_V2.md / 设计.md / 架构核心逻辑.md / README.md / CHANGELOG.md
 ├── DEPLOY_V2.md            # 【V2】Streamlit Community Cloud 部署指南
 └── RETROSPECTIVE_V2.md     # 【V2】项目复盘报告
 ```
