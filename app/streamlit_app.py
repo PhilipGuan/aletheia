@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import concurrent.futures
+import hashlib
 import json
 import logging
 import sys
@@ -36,6 +37,38 @@ _ROOT = _APP_DIR.parent
 for _p in (str(_APP_DIR), str(_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
+
+
+def _deps_fingerprint() -> str:
+    """给 core / openai_agents 源码算一个轻量指纹（文件名 + 大小 + mtime）。
+
+    Streamlit 的热重载只重跑入口脚本，已被 import 的模块会留在 ``sys.modules`` 中、
+    不会重新加载；因此发布涉及后端模块的更新后，会出现"入口是新的、依赖还是旧的"错配
+    （例如 AttributeError）。这里在入口处探测依赖是否变化，变化时把它们从 ``sys.modules``
+    摘除，下一次 import 即加载最新代码——重大更新无需人工 Reboot 即可在前端生效。
+    """
+    _digest = hashlib.sha256()
+    for _pkg in ("core", "openai_agents"):
+        _dir = _ROOT / _pkg
+        if not _dir.is_dir():
+            continue
+        for _file in sorted(_dir.rglob("*.py")):
+            _s = _file.stat()
+            _digest.update(f"{_file.name}:{_s.st_size}:{int(_s.st_mtime)}".encode())
+    return _digest.hexdigest()
+
+
+_deps_fp = _deps_fingerprint()
+if st.session_state.get("_deps_fp") != _deps_fp:
+    for _name in [
+        m for m in list(sys.modules)
+        if m in ("core", "openai_agents") or m.startswith(("core.", "openai_agents."))
+    ]:
+        del sys.modules[_name]
+    # 依赖有变：同时清掉 Streamlit 缓存，避免缓存的资源/数据仍是旧代码的产物
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    st.session_state["_deps_fp"] = _deps_fp
 
 from core import quota  # noqa: E402
 from core.config import (  # noqa: E402
@@ -561,6 +594,18 @@ st.markdown(
     }
     .st-key-lang_toggle button:hover { background: rgba(200,162,74,.08) !important; }
 
+    /* ---- 通用按钮（secondary）：亮色主题默认白底，在暗室里太扎眼；
+       统一压回暗色表面。语言切换 / 示例按钮有更具体的规则，不受影响。 ---- */
+    [data-testid="stBaseButton-secondary"] {
+        background: var(--surface) !important; color: var(--ink) !important;
+        border: 1px solid var(--hair) !important; border-radius: 8px !important;
+        transition: background .18s ease, border-color .18s ease, color .18s ease;
+    }
+    [data-testid="stBaseButton-secondary"]:hover {
+        background: var(--surface-2) !important; border-color: var(--brass-dim) !important;
+        color: var(--brass) !important;
+    }
+
     /* 身份标签 pill（按分支着色） */
     .identity-pill {
         display: inline-block; margin-top: .45rem;
@@ -715,10 +760,22 @@ st.markdown(
         background: var(--surface) !important; border: 1px solid var(--hair) !important;
         border-radius: 10px !important;
     }
+    /* 修复"暗框里嵌一块近白板"：Streamlit 亮色主题会在内层再包一层近白底 wrapper
+       （st-emotion-*），只覆盖外层不够。这里把内层压回暗色表面、去掉其浅色内描边，
+       让输入区与暗室背景融为一体。 */
+    [data-testid="stChatInput"] > div {
+        background: var(--surface) !important;
+        border-color: transparent !important;
+        border-radius: 10px !important;
+    }
     [data-testid="stChatInput"]:focus-within { border-color: var(--brass-dim) !important; }
     [data-testid="stChatInput"] textarea { color: var(--ink) !important; caret-color: var(--brass); }
     [data-testid="stChatInput"] textarea::placeholder { color: var(--muted) !important; }
-    [data-testid="stChatInputSubmitButton"] { color: var(--brass) !important; }
+    /* 发送键：去底、只留黄铜色图标，避免亮色小块扎眼 */
+    [data-testid="stChatInputSubmitButton"] {
+        color: var(--brass) !important; background: transparent !important;
+    }
+    [data-testid="stChatInputSubmitButton"]:hover { background: rgba(200,162,74,.10) !important; }
 
     /* ---- 提示 / 分隔 / 页脚 ---- */
     [data-testid="stAlert"] {
