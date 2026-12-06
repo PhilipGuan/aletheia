@@ -516,6 +516,7 @@ st.markdown(
     @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Inter:wght@400;500;600&display=swap');
 
     :root {
+        color-scheme: dark;
         --bg:#14110e; --surface:#1c1814; --surface-2:#221d18;
         --ink:#ede6d8; --muted:#9a9080; --hair:#2a251f;
         --conf:#6e8aae; --pride:#c8a24a; --neut:#7a7266;
@@ -721,7 +722,7 @@ st.markdown(
         font-family: var(--serif); overflow: hidden;
     }
     [data-testid="stChatMessage"]:has([aria-label="Chat message from user"]) > div[aria-hidden="true"] {
-        font-size: .82rem;
+        font-size: .82rem; color: var(--muted);
     }
     [data-testid="stChatMessage"]:has([aria-label="Chat message from assistant"]) > div[aria-hidden="true"] {
         border-color: var(--brass-dim); color: var(--brass); font-size: 0;
@@ -751,7 +752,14 @@ st.markdown(
         border-radius: 8px !important;
     }
     [data-testid="stTextInputRootElement"]:focus-within { border-color: var(--brass-dim) !important; }
-    [data-testid="stTextInputField"] input { color: var(--ink) !important; background: transparent !important; }
+    /* 注意：Streamlit 1.67 里 data-testid="stTextInputField" 就落在 <input> 本身，
+       并非外层容器；只写 "[...] input" 会选不中，导致输入文字仍是亮色主题的深色（暗底上不可见）。 */
+    [data-testid="stTextInputField"],
+    [data-testid="stTextInputField"] input {
+        color: var(--ink) !important; background: transparent !important;
+        caret-color: var(--brass);
+    }
+    [data-testid="stTextInputField"]::placeholder,
     [data-testid="stTextInputField"] input::placeholder { color: var(--muted) !important; }
     [data-testid="stBottom"] { background: transparent !important; }
     [data-testid="stBottom"] > div { background: var(--bg) !important; }
@@ -783,7 +791,12 @@ st.markdown(
         border: none !important; border-left: 2px solid var(--brass) !important;
         border-radius: 0 8px 8px 0 !important;
     }
+    /* 亮色主题下 stAlert 内层还会再包一层浅蓝底容器（stAlertContainer，
+       bg rgb(237,245,255)），只覆盖外层会让暗室里冒出一块浅蓝。压回透明，
+       让外层的黄铜色调（rgba(200,162,74,.06)）正常透出。 */
+    [data-testid="stAlertContainer"] { background: transparent !important; color: #e6d9bf !important; }
     [data-testid="stAlert"] svg { color: var(--brass) !important; }
+    [data-testid="stAlert"] a { color: var(--brass) !important; }
     hr, [data-testid="stDivider"] { border-color: var(--hair) !important; background: transparent !important; }
     .footer-note { color: var(--muted); font-size: .75rem; line-height: 1.7; margin-top: .5rem; }
 
@@ -916,7 +929,8 @@ _, invite_col = st.columns([2.4, 1])
 with invite_col:
     with st.expander(t["invite_title"], expanded=st.session_state.invite_highlight):
         code_in = st.text_input(
-            t["invite_placeholder"], key="invite_input", label_visibility="collapsed"
+            t["invite_placeholder"], key="invite_input",
+            placeholder=t["invite_placeholder"], label_visibility="collapsed",
         )
         if st.button(t["invite_submit"], key="invite_btn", use_container_width=True):
             handle_invite(code_in)
