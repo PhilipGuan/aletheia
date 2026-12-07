@@ -23,6 +23,8 @@ import concurrent.futures
 import hashlib
 import json
 import logging
+import mimetypes
+import re
 import sys
 import time
 import uuid
@@ -37,6 +39,11 @@ _ROOT = _APP_DIR.parent
 for _p in (str(_APP_DIR), str(_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
+
+# 静态托管（/app/static/）按扩展名推断 Content-Type；部分 Linux 环境的系统 mime 库
+# 不认 .webmanifest，会退回 application/octet-stream，浏览器即拒绝解析 manifest。
+# 应用与静态服务同进程，这里显式注册即可保证双端（尤其 Android）拿到正确类型。
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 
 def _deps_fingerprint() -> str:
@@ -119,6 +126,12 @@ UI: dict[str, dict[str, str]] = {
         "rate_minute": "Easy there — you're going a bit fast. Take a breath, then carry on.",
         "rate_global": "It's busy here right now — give it a moment, then try again.",
         "too_long": "That's a bit long — trim it to under 2000 characters and let's talk.",
+        # --- 手机端快捷入口（添加到主屏幕）---
+        "a2hs_title": "Add Corleone to your home screen",
+        "a2hs_intro": "Open it next time in one tap — no need to dig through the browser.",
+        "a2hs_step_ios": "Tap Share, then “Add to Home Screen”.",
+        "a2hs_step_android": "Open the ⋮ menu, then “Add to Home screen”.",
+        "a2hs_dismiss": "Got it",
         "footer": (
             "Corleone offers reflective conversation only—not psychological, "
             "medical, or legal advice. If you are in crisis, please contact your "
@@ -158,6 +171,12 @@ UI: dict[str, dict[str, str]] = {
         "rate_minute": "你发得有点快，缓一缓，咱接着聊～",
         "rate_global": "此刻人有点多，稍等片刻再继续～",
         "too_long": "太长啦，精简到 2000 字以内，我们再聊～",
+        # --- 手机端快捷入口（添加到主屏幕）---
+        "a2hs_title": "把 Corleone 加到手机桌面",
+        "a2hs_intro": "下次一步直达，不必再去浏览器里找。",
+        "a2hs_step_ios": "点「分享」，再选「添加到主屏幕」。",
+        "a2hs_step_android": "点右上角「⋮」，再选「添加到主屏幕」。",
+        "a2hs_dismiss": "知道了",
         "footer": (
             "Corleone 提供的是反思性对话，不构成心理、医疗或法律建议。"
             "如你正处于危机中，请立即联系当地紧急服务或心理援助热线。"
@@ -428,6 +447,43 @@ def _inject_scroll(mode: str) -> None:
     )
 
 
+# 「添加到主屏幕」入口层：把 manifest 与 iOS/Android 各自的 meta 写进父文档 <head>。
+# 经既有的 window.parent 注入法（同 _FLY_JS / _inject_scroll）——平台不改动我们的
+# 页面头部，故这里主动补齐：iOS 依赖 apple-touch-icon / apple-mobile-web-app-*；
+# Android 依赖 manifest + theme-color。以固定 id 幂等去重，重复执行不会叠加。
+_PWA_HEAD_JS = """
+<script>
+(function () {
+  try {
+    var d = window.parent.document;
+    var head = d.head || d.getElementsByTagName('head')[0];
+    if (!head) return;
+    function upsert(tag, attrs, id) {
+      if (d.getElementById(id)) return;
+      var el = d.createElement(tag);
+      el.id = id;
+      for (var k in attrs) { if (Object.prototype.hasOwnProperty.call(attrs, k)) el.setAttribute(k, attrs[k]); }
+      head.appendChild(el);
+    }
+    upsert('link', {rel: 'manifest', href: '/app/static/manifest.webmanifest'}, 'alet-manifest');
+    upsert('link', {rel: 'apple-touch-icon', sizes: '180x180', href: '/app/static/apple-touch-icon.png'}, 'alet-apple-icon');
+    upsert('meta', {name: 'apple-mobile-web-app-capable', content: 'yes'}, 'alet-a2hs-capable');
+    upsert('meta', {name: 'mobile-web-app-capable', content: 'yes'}, 'alet-mobile-capable');
+    upsert('meta', {name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent'}, 'alet-a2hs-sb');
+    upsert('meta', {name: 'apple-mobile-web-app-title', content: 'Corleone'}, 'alet-a2hs-title');
+    upsert('meta', {name: 'application-name', content: 'Corleone'}, 'alet-appname');
+    upsert('meta', {name: 'theme-color', content: '#14110e'}, 'alet-theme-color');
+  } catch (e) {}
+})();
+</script>
+"""
+
+
+def _inject_pwa_head() -> None:
+    """注入「添加到主屏幕」所需的 meta 与 manifest（幂等，可每次运行调用）。"""
+    components.html(_PWA_HEAD_JS, height=0, width=0)
+
+
 # --------------------------------------------------------------------------- #
 # 基础设施
 # --------------------------------------------------------------------------- #
@@ -473,6 +529,23 @@ def resolve_visitor_key(salt: str) -> str:
     )
 
 
+def mobile_os() -> str:
+    """返回 ``"ios"`` / ``"android"`` / ``""``（桌面或未知）。
+
+    读首个请求的 User-Agent（``st.context.headers`` 只读、可用）。iOS 与 Android 的
+    「添加到主屏幕」路径不同（分享菜单 vs ⋮ 菜单），据此在空状态给出对应引导。
+    """
+    try:
+        ua = st.context.headers.get("user-agent", "") or ""
+    except Exception:
+        return ""
+    if re.search(r"iPhone|iPad|iPod", ua, re.I):
+        return "ios"
+    if re.search(r"Android", ua, re.I):
+        return "android"
+    return ""
+
+
 def render_emotion(emo: dict, t: dict[str, str]) -> None:
     """折叠区内容：情感识别结果（透明度）。"""
     st.markdown(f"**{t['family']}** · `{emo['primary_family']}`")
@@ -507,6 +580,10 @@ if st.query_params.get("admin") == "1":
 
     render_admin(client)
     st.stop()
+
+# 「添加到主屏幕」：把 manifest / apple-touch-icon / theme-color 等写进父文档 <head>。
+# 平台托管不会替我们注入这些，故在页面渲染早期调用一次（固定 id，幂等可重复调用）。
+_inject_pwa_head()
 
 # 低饱和度 + 蓝色切换按钮 + 分支配色
 st.markdown(
@@ -677,6 +754,26 @@ st.markdown(
         text-transform: uppercase; margin: .4rem 0 .2rem 0;
     }
     .empty-hint { color: var(--muted); font-size: .9rem; margin: .1rem 0 .6rem 0; }
+
+    /* ---- 「添加到主屏幕」轻提示（仅空状态、移动端；可关闭） ---- */
+    .st-key-alet_a2hs {
+        position: relative;
+        background: var(--surface); border: 1px solid var(--hair);
+        border-left: 2px solid var(--brass); border-radius: 0 10px 10px 0;
+        padding: .85rem 3.2rem .85rem 1.05rem; margin: 1.1rem 0 .2rem;
+    }
+    .a2hs-h { font-family: var(--serif); color: var(--ink); font-size: 1.02rem; margin-bottom: .22rem; }
+    .a2hs-s { color: var(--muted); font-size: .84rem; line-height: 1.75; }
+    .st-key-alet_a2hs .st-key-a2hs_dismiss { position: absolute; top: .45rem; right: .45rem; }
+    .st-key-alet_a2hs .st-key-a2hs_dismiss button {
+        min-height: 0 !important; padding: .12rem .5rem !important;
+        background: transparent !important; border: none !important; box-shadow: none !important;
+        color: var(--muted) !important; font-size: 1rem !important; line-height: 1.35 !important;
+    }
+    .st-key-alet_a2hs .st-key-a2hs_dismiss button:hover {
+        color: var(--brass) !important; background: transparent !important; border: none !important;
+    }
+    @media (max-width: 640px) { .st-key-alet_a2hs { padding-right: 2.6rem; } }
     .st-key-alet_examples [data-testid="stVerticalBlock"] { gap: 0 !important; }
     [class*="st-key-ex_"] button {
         width: 100% !important;
@@ -847,6 +944,7 @@ for _k, _v in (
     ("invited", False),
     ("invite_highlight", False),
     ("hero_done", False),
+    ("a2hs_dismissed", False),
 ):
     st.session_state.setdefault(_k, _v)
 
@@ -973,6 +1071,21 @@ def render_message(m: dict, t: dict[str, str], idx: int = 0) -> None:
 # 空状态：示例（单列编辑式列表）+ 引导语
 if not st.session_state.messages:
     st.markdown(f"<div class='empty-hint'>{t['empty_hint']}</div>", unsafe_allow_html=True)
+
+    # 手机端：一句可关闭的「添加到主屏幕」引导（桌面端不出现，按 iOS/Android 给对应步骤）
+    _mos = mobile_os()
+    if _mos and not st.session_state.a2hs_dismissed:
+        _step = t["a2hs_step_ios"] if _mos == "ios" else t["a2hs_step_android"]
+        with st.container(key="alet_a2hs"):
+            st.markdown(
+                f"<div class='a2hs-h'>{t['a2hs_title']}</div>"
+                f"<div class='a2hs-s'>{t['a2hs_intro']}<br>{_step}</div>",
+                unsafe_allow_html=True,
+            )
+            if st.button(t["a2hs_dismiss"], key="a2hs_dismiss"):
+                st.session_state.a2hs_dismissed = True
+                st.rerun()
+
     st.markdown(f"<div class='examples-title'>{t['examples_title']}</div>", unsafe_allow_html=True)
     with st.container(key="alet_examples"):
         _seen: dict[str, int] = {}

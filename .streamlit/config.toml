@@ -1,0 +1,7 @@
+# Corleone — Streamlit 运行配置（随仓库提交，供本地与 Community Cloud 读取）
+
+[server]
+# 开启「应用目录下 static/ 的静态托管」：文件经 /app/static/<file> 同源访问
+# （已实测 1.67.0：MIME 正确、带 Access-Control-Allow-Origin: *）。
+# 用途：托管 PWA 的 manifest 与图标，支撑「添加到主屏幕」入口层。
+enableStaticServing = true
