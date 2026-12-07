@@ -132,6 +132,9 @@ UI: dict[str, dict[str, str]] = {
         "a2hs_step_ios": "Tap Share, then “Add to Home Screen”.",
         "a2hs_step_android": "Open the ⋮ menu, then “Add to Home screen”.",
         "a2hs_dismiss": "Got it",
+        # --- 桌面扫码直达（二维码卡片）---
+        "qr_title": "Scan to open on your phone",
+        "qr_intro": "Point your camera at the code — it opens Corleone on your phone.",
         "footer": (
             "Corleone offers reflective conversation only—not psychological, "
             "medical, or legal advice. If you are in crisis, please contact your "
@@ -177,6 +180,9 @@ UI: dict[str, dict[str, str]] = {
         "a2hs_step_ios": "点「分享」，再选「添加到主屏幕」。",
         "a2hs_step_android": "点右上角「⋮」，再选「添加到主屏幕」。",
         "a2hs_dismiss": "知道了",
+        # --- 桌面扫码直达（二维码卡片）---
+        "qr_title": "扫码在手机上打开",
+        "qr_intro": "用手机相机扫一扫，就能在手机上继续。",
         "footer": (
             "Corleone 提供的是反思性对话，不构成心理、医疗或法律建议。"
             "如你正处于危机中，请立即联系当地紧急服务或心理援助热线。"
@@ -774,6 +780,22 @@ st.markdown(
         color: var(--brass) !important; background: transparent !important; border: none !important;
     }
     @media (max-width: 640px) { .st-key-alet_a2hs { padding-right: 2.6rem; } }
+
+    /* ---- 「桌面扫码直达」低调卡片（仅空状态、桌面；手机相机扫码即在手机上打开） ---- */
+    .st-key-alet_qr [data-testid="stVerticalBlock"] { gap: 0 !important; }
+    .qr-card {
+        display: flex; align-items: center; gap: 1.05rem;
+        background: var(--surface); border: 1px solid var(--hair);
+        border-left: 2px solid var(--brass); border-radius: 0 10px 10px 0;
+        padding: .8rem 1.05rem; margin: 1.1rem 0 .2rem;
+    }
+    .qr-body { flex: 1 1 auto; min-width: 0; }
+    .qr-h { font-family: var(--serif); color: var(--ink); font-size: 1.02rem; margin-bottom: .22rem; }
+    .qr-s { color: var(--muted); font-size: .84rem; line-height: 1.75; }
+    .qr-card img {
+        flex: 0 0 auto; width: 116px; height: 116px; display: block;
+        border-radius: 8px; border: 1px solid var(--hair);
+    }
     .st-key-alet_examples [data-testid="stVerticalBlock"] { gap: 0 !important; }
     [class*="st-key-ex_"] button {
         width: 100% !important;
@@ -1085,6 +1107,18 @@ if not st.session_state.messages:
             if st.button(t["a2hs_dismiss"], key="a2hs_dismiss"):
                 st.session_state.a2hs_dismissed = True
                 st.rerun()
+
+    # 桌面端：一张低调的二维码卡片——用手机相机扫码，即可在手机上打开（与移动端提示互补）
+    elif not _mos:
+        with st.container(key="alet_qr"):
+            st.markdown(
+                "<div class='qr-card'>"
+                f"<div class='qr-body'><div class='qr-h'>{t['qr_title']}</div>"
+                f"<div class='qr-s'>{t['qr_intro']}</div></div>"
+                "<img src='/app/static/qr-home.png' alt='QR code'>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
 
     st.markdown(f"<div class='examples-title'>{t['examples_title']}</div>", unsafe_allow_html=True)
     with st.container(key="alet_examples"):
