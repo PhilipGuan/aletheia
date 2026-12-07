@@ -6,7 +6,8 @@
 
 > **当前版本：V2（公网版）+ V3 安全增量** — 在 V1 本地可运行的基础上，叠加**每日配额 / 邀请码 / 管理员页 / 公网部署**，
 > 并补齐**内容安全（注入防护 + 分级处置）与滥用防护（细粒度限流 + 管理页加固）**；
-> 前端已完成**「告解室」暗色视觉统一 + 常驻外壳交互**，并实现**免手动 Reboot 的更新自动生效**（见 §0.3）。
+> 前端已完成**「告解室」暗色视觉统一 + 常驻外壳交互**，并实现**免手动 Reboot 的更新自动生效**（见 §0.3）；
+> 已支持**手机端「添加到主屏幕」快捷入口**（PWA，兼顾 iOS / Android，见 §0.3.5）。
 > 公网地址由 Streamlit Community Cloud 提供（`<subdomain>.streamlit.app`）。
 
 - V1 完整需求与决策记录见 [`PRD.md`](./PRD.md)
@@ -45,6 +46,7 @@ Corleone（原 Aletheia）是一套**情感感知型谘议系统**：用户写�
 | F11 | **降级兜底** | 主模型失败切兜底模型，再失败给安全文案；Redis 故障放行 | 应用层 try/except + fail-open（供应商额度硬熔断兜底） |
 | F12 | **常驻外壳交互** | 顶栏（标题/语言/邀请码）与输入行**固定在视口**，长对话中无需滑回顶部即可继续提问 | 注入 CSS `sticky`（App Shell 布局） |
 | F13 | **免手动 Reboot 自动生效** | 发布代码类更新后，前端访客**无需任何操作**即可看到新版本 | 入口依赖指纹 + `sys.modules` 摘除 + 清缓存 |
+| F14 | **手机端快捷入口** | 手机访问时给出一句可关闭的「添加到主屏幕」引导（按 iOS/Android 给对应步骤）；加一次即可从桌面**一键直达**，不必再去浏览器检索 | PWA manifest + 图标 + 注入 `<head>` + User-Agent 判定 |
 
 ### 怎么实现的（三支柱 + 一护栏）
 
@@ -66,6 +68,7 @@ Corleone（原 Aletheia）是一套**情感感知型谘议系统**：用户写�
 | **UI · 告解室方向 B** | 深胡桃暗底 / 象牙正文 / 黄铜强调；常驻顶栏与输入行（App Shell 交互） | `527c4d2` |
 | **UI · 收敛与运维** | 暗色控件统一（输入/按钮/提示条）/ 输入框与暗底融合 / **免手动 Reboot 自动生效** | `526774a`、`b7c85cd` |
 | **文档 · UI 规范** | `设计.md` 新增 §4 UI 设计规范（Token + 暗色落地约定 + 边界与流程） | `4259ff5` |
+| **手机端快捷入口** | PWA「添加到主屏幕」：图标 + manifest + `<head>` 注入 + iOS/Android 分端引导（可关闭） | `21eba85` |
 
 > 完整复盘（目标、事实约束、踩坑、经验）见 [`RETROSPECTIVE_V2.md`](./RETROSPECTIVE_V2.md)；本文档 §0.2 记录 V3 增量。
 
@@ -233,6 +236,26 @@ Streamlit 默认走**亮色主题**，暗室观感需逐层覆盖。本轮修掉
 
 > ⚠️ **边界**：仅覆盖 **Python 代码类更新**；若改 `requirements.txt`（依赖包变动），
 > Streamlit Cloud 仍需一次重建 —— 这是平台层限制。
+
+### 0.3.5 手机端快捷入口（PWA「添加到主屏幕」）
+
+**目标**：用户想在手机上用本产品时，**从桌面一键直达**，而不是先去浏览器里检索、翻收藏。
+
+**实现**（全部在前端 + 配置层，不触后端）：
+
+- **归位文件**：`app/static/`（`manifest.webmanifest` + `icon-192/512` + `apple-touch-icon`），
+  由 `.streamlit/config.toml` 的 `server.enableStaticServing` 经 **`/app/static/<file>` 同源托管**。
+- **注入 `<head>`**：`_inject_pwa_head()` 把 `manifest` / `apple-touch-icon` / `apple-mobile-web-app-*`
+  / `theme-color` 写进父文档（固定 id 幂等）——托平台不会替我们补这些头部。
+- **分端引导**：`mobile_os()` 读 `st.context.headers` 的 User-Agent → `ios` / `android` / 桌面；
+  空状态仅移动端渲染一句**可关闭**的轻提示，按端给对应步骤（iOS「分享」／Android「⋮」），桌面端不打扰。
+- **MIME 兜底**：`mimetypes.add_type("application/manifest+json", ".webmanifest")` ——
+  部分 Linux 托管环境系统 mime 库不认 `.webmanifest`，会退回 `octet-stream` 致 Android 拒绝解析。
+
+| 端 | 能达到的效果 | 边界 |
+|---|---|---|
+| **iOS** | 添加到主屏幕后可**全屏**运行（`apple-mobile-web-app-capable`） | 需用户手动「分享 → 添加到主屏幕」 |
+| **Android** | 得「快捷图标」，从桌面一步直达 | 托管平台不提供 `Service-Worker-Allowed` 头，**无法**注册根作用域 SW，故升不到完整 WebAPK 安装 |
 
 ---
 
@@ -424,7 +447,13 @@ Week15/AI-Aletheia-Philip/
 ├── app/
 │   ├── streamlit_app.py    # 前端：双语 + 对话流 + 折叠透明度 + 配额门禁 + 限流提示 + 邀请码 + 徽章
 │   │                       #   + 告解室暗色主题 CSS + 常驻顶栏/输入行 + 免 Reboot 依赖指纹
+│   │                       #   + 【F14】PWA：注入 manifest/apple meta + 移动端分端引导
+│   ├── static/             # 【F14】PWA 静态资源（经 /app/static/ 同源托管）
+│   │   ├── manifest.webmanifest
+│   │   └── icon-192.png / icon-512.png / apple-touch-icon.png
 │   └── admin.py            # 【V2/V3】管理员页（?admin=1 + 口令；生成/列出/吊销；失败锁定）
+├── .streamlit/
+│   └── config.toml         # 【F14】开启 server.enableStaticServing（静态托管 manifest/图标）
 ├── scripts/
 │   ├── run_sentiment.py    # 分阶段 CLI：仅跑进程1
 │   └── run_respond.py      # 分阶段 CLI：仅跑进程2
@@ -579,6 +608,8 @@ python -m pytest tests/ -v
 - [ ] **V3** 管理页连续错误口令 → 达上限后临时锁定并提示解锁时间
 - [ ] **UI** 暗色主题下无近白/亮色大块；输入框、按钮、提示条均与暗底融合，输入文字清晰可见
 - [ ] **UI** 长对话中顶栏与输入行常驻（无需滑回顶部即可继续提问）；手机端无横向溢出
+- [ ] **F14** 手机访问（iOS / Android）空状态出现「添加到主屏幕」引导，步骤与端一致、可关闭；桌面端**不出现**
+- [ ] **F14** 添加后可从桌面图标**一键直达**；`/app/static/manifest.webmanifest` 返回 200 且 Content-Type 为 `application/manifest+json`
 - [ ] **运维** 发布代码类更新后，前端**无需手动 Reboot** 即生效
 
 ---

@@ -19,9 +19,39 @@
 | **UI · 告解室方向 B** | 2026-12-05 | `527c4d2` | 深胡桃暗底 / 象牙 / 黄铜；常驻顶栏与输入行 |
 | **V3.1 · 收敛与运维** | 2026-12-06 | `526774a`、`b7c85cd` | 输入框融合 / 暗色控件统一 / **免手动 Reboot** |
 | **文档 · UI 规范升级** | 2026-12-06 | `4259ff5`、`34449ee` | 设计.md §4 UI 规范 + README 同步 |
+| **F14 · 手机端快捷入口** | 2026-12-07 | `21eba85` | PWA「添加到主屏幕」+ 图标/manifest + iOS/Android 分端引导 |
 
-> 当前状态：**V3.1**（V2 公网版 + V3 安全增量 + UI「告解室」方向 B + 运维自动生效）。
+> 当前状态：**V3.1 + F14**（V2 公网版 + V3 安全增量 + UI「告解室」方向 B + 运维自动生效 + 手机端快捷入口）。
 > 公网地址（Streamlit Community Cloud）：`https://aletheia-philip.streamlit.app/`
+
+---
+
+## F14 · 手机端快捷入口（PWA「添加到主屏幕」）（2026-12-07）
+
+**提交**：`21eba85`
+
+### 目标
+用户想在手机上用本产品时，**从桌面一键直达**，而不是先去浏览器里检索 / 翻收藏。
+
+### 新增
+- **归位文件**：`app/static/`（`manifest.webmanifest` + `icon-192/512` + `apple-touch-icon`），
+  经 `.streamlit/config.toml` 的 `server.enableStaticServing` 由 `/app/static/<file>` **同源托管**。
+- **`<head>` 注入**：`_inject_pwa_head()` 把 `manifest` / `apple-touch-icon` / `apple-mobile-web-app-*`
+  / `theme-color` 写进父文档 `<head>`（固定 id 幂等，重复运行不叠加）。
+- **分端轻提示**：`mobile_os()` 读 `st.context.headers` 的 User-Agent 判定 `ios` / `android` / 桌面；
+  空状态**仅移动端**渲染一句**可关闭**的引导，按端给对应步骤（iOS「分享」／Android「⋮」），桌面端不出现。
+- **MIME 兜底**：注册 `.webmanifest → application/manifest+json`，规避部分 Linux 环境系统 mime 库
+  不认该扩展名而退回 `octet-stream`、致 Android 拒绝解析 manifest。
+
+### 验证
+- 桌面 `1280×900`：`<head>` 已注入 manifest/apple-icon/theme-color，引导**不出现**，无横向溢出。
+- 模拟 **iPhone 15 / Pixel 9**：引导出现且步骤**随端变化**、可关闭、无横向溢出、console 无报错。
+- `/app/static/*` 均返回 200；manifest 为 `application/manifest+json`，图标为 `image/png`。
+
+### 边界
+- **iOS**：添加到主屏幕后可**全屏**运行（`apple-mobile-web-app-capable`）。
+- **Android**：得「快捷图标」一步直达；托管平台不提供 `Service-Worker-Allowed` 头，
+  **无法**注册根作用域 SW → 升不到完整 WebAPK 安装。
 
 ---
 
@@ -135,6 +165,6 @@
 
 ## 进行中 / 待办（未发布）
 
-- **手机端快捷入口**：让用户能在手机桌面「一键直达」本应用，免去浏览器检索（PWA「添加到主屏幕」/ 二维码 / 快捷指令等方案，讨论与模拟中）。
+- **桌面扫码直达**：在电脑端放一个二维码，手机扫码即打开公网地址（覆盖「电脑上看到、想用手机用」场景）—— 方案讨论中。
 
 > 维护提示：新功能合并后，请在上方「迭代一览」补一行，并在正文新增一节（分类：新增 / 变更 / 修复 / 文档 / 边界说明）。
